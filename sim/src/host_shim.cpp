@@ -24,7 +24,9 @@ MotorState motor;
 int tof_mm = -1;
 int tof_stop_after_ms = -1;
 int tof_override = -1;
+int dropout_every = 0;
 int first_attack_truth = 0;
+static int tof_publishes = 0;
 uint32_t first_attack_t = 0;
 int void_after_ms = -1;
 int void_until_ms = -1;
@@ -98,7 +100,9 @@ void tickBoundary() {
     const int elapsed = int(clock_ms - start_ms);
     const bool stopped = tof_stop_after_ms >= 0 && elapsed >= tof_stop_after_ms;
     if (!stopped) {
-      const int mm = tof_override >= 0 ? tof_override : world.tof_truth_mm;
+      ++tof_publishes;
+      const bool dropped = dropout_every > 0 && tof_publishes % dropout_every == 0;
+      const int mm = dropped ? -1 : (tof_override >= 0 ? tof_override : world.tof_truth_mm);
       if (mm < 0) {
         tof_hits = 0;
         bs::controlTofSample(0, clock_ms);

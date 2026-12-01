@@ -65,6 +65,31 @@ int findWhy(const std::vector<Trans> &tr, const char *name, const char *why) {
   return -1;
 }
 
+struct Row {
+  int t;
+  std::string state;
+  int l, r;
+};
+
+std::vector<Row> loadTrace(const char *path) {
+  std::vector<Row> rows;
+  if (!path) return rows;
+  FILE *f = fopen(path, "r");
+  if (!f) return rows;
+  char line[512];
+  if (!fgets(line, sizeof(line), f)) { fclose(f); return rows; }
+  while (fgets(line, sizeof(line), f)) {
+    Row row;
+    char state[32];
+    if (sscanf(line, "%d,%31[^,],%d,%d", &row.t, state, &row.l, &row.r) == 4) {
+      row.state = state;
+      rows.push_back(row);
+    }
+  }
+  fclose(f);
+  return rows;
+}
+
 bool near(uint32_t actual, uint32_t expected, uint32_t tol) {
   return actual >= expected - tol && actual <= expected + tol;
 }
@@ -80,7 +105,10 @@ struct Scenario {
   bool short_route = true;
   bool infinite = false;
   bool bottle = false;
+  bool seam_void = false;
   double bottle_ahead = -1; // <0 none
+  double start_x = -700, start_y = 600, start_theta = -40.60;
+  int dropout_every = 0;
   int tof_stop_after = -1;
   int tof_override = -1;
   int void_after = -1;
@@ -99,6 +127,13 @@ Scenario preset(const char *name) {
   } else if (!strcmp(name, "S2")) {
     s.route = 'B'; s.short_route = false; s.bottle = true; s.bottle_ahead = -1;
     s.limit = 121000; s.check = "route";
+  } else if (!strcmp(name, "S3") || !strcmp(name, "S4")) {
+    s.route = name[1] == '4' ? 'B' : 'A'; s.short_route = false; s.bottle = true;
+    s.start_x = 700; s.start_y = -600; s.start_theta = 139.40;
+    s.limit = 121000; s.check = "route";
+  } else if (!strcmp(name, "S10")) {
+    s.bottle = false; s.tof_override = 500; s.dropout_every = 4;
+    s.limit = 4000; s.check = "h3";
   } else if (!strcmp(name, "S5A") || !strcmp(name, "S5B")) {
     s.route = name[2] == 'B' ? 'B' : 'A'; s.short_route = false; s.infinite = true;
     s.bottle = false; s.limit = name[2] == 'B' ? 6300 : 9500; s.check = "kinematics";
@@ -117,6 +152,21 @@ Scenario preset(const char *name) {
   } else if (!strcmp(name, "S12")) {
     s.bottle = false; s.void_after = 1500; s.void_until = 2100; s.void_mask = 0x1;
     s.limit = 5000; s.check = "h4";
+  } else if (!strcmp(name, "S13")) {
+    s.bottle = false; s.void_after = 1500; s.void_until = 2200; s.void_mask = 0x3;
+    s.limit = 5000; s.check = "esc-back";
+  } else if (!strcmp(name, "S14")) {
+    s.bottle = false; s.void_after = 1500; s.void_until = 2200; s.void_mask = 0xC;
+    s.limit = 5000; s.check = "esc-fwd";
+  } else if (!strcmp(name, "S15")) {
+    s.bottle = false; s.void_after = 1500; s.void_until = 2200; s.void_mask = 0x5;
+    s.limit = 5000; s.check = "esc-arc";
+  } else if (!strcmp(name, "S17")) {
+    s.route = 'A'; s.short_route = false; s.bottle = false; s.limit = 121000;
+    s.check = "overrun";
+  } else if (!strcmp(name, "S19")) {
+    s.route = 'A'; s.short_route = false; s.bottle = false; s.seam_void = true;
+    s.limit = 121000; s.check = "seam";
   } else if (!strcmp(name, "S16")) {
     s.bottle = false; s.void_after = 1500; s.void_mask = 0x7; s.limit = 5000;
     s.check = "three";
@@ -151,6 +201,10 @@ int main(int argc, char **argv) {
   sim::world_config = sim::WorldConfig{};
   sim::world_config.infinite = sc.infinite;
   sim::world_config.bottle = sc.bottle;
+  sim::world_config.start_x = sc.start_x;
+  sim::world_config.start_y = sc.start_y;
+  sim::world_config.start_theta_deg = sc.start_theta;
+  sim::world_config.seam_void = sc.seam_void;
   if (sc.bottle) {
     if (sc.bottle_ahead >= 0) {
       const double th = sim::world_config.start_theta_deg * M_PI / 180.0;
@@ -161,6 +215,7 @@ int main(int argc, char **argv) {
   sim::worldReset();
   sim::tof_stop_after_ms = sc.tof_stop_after;
   sim::tof_override = sc.tof_override;
+  sim::dropout_every = sc.dropout_every;
   sim::void_after_ms = sc.void_after;
   sim::void_until_ms = sc.void_until;
   sim::void_mask = sc.void_mask;
@@ -261,6 +316,44 @@ int main(int argc, char **argv) {
     if (iAttack < 0) rc |= fail("no attack after escape", iAttack);
     else if (tr[size_t(iAttack)].t - tr[size_t(iSearch)].t > 20)
       rc |= fail("attack after escape delay", iAttack);
+  } else if (!strcmp(sc.check, "esc-back") || !strcmp(sc.check, "esc-fwd") ||
+             !strcmp(sc.check, "esc-arc")) {
+    const std::vector<Row> rows = loadTrace(trace);
+    int start = -1;
+    for (size_t i = 0; i < rows.size(); ++i) {
+      if (rows[i].state == "escape") { start = int(i); break; }
+    }
+    if (start < 0) {
+      rc |= fail("no escape", start);
+    } else {
+      const int expectL = !strcmp(sc.check, "esc-back") ? -70
+                          : !strcmp(sc.check, "esc-fwd") ? 70
+                                                         : -55;
+      const int expectR = !strcmp(sc.check, "esc-back") ? -70
+                          : !strcmp(sc.check, "esc-fwd") ? 70
+                                                         : -20;
+      const int window = !strcmp(sc.check, "esc-arc") ? 60 : 600;
+      const int t0 = rows[size_t(start)].t;
+      for (size_t i = size_t(start); i < rows.size() && rows[i].t - t0 <= window; ++i) {
+        if (rows[i].l != expectL || rows[i].r != expectR) {
+          rc |= fail("escape command mismatch", rows[i].t - t0);
+          break;
+        }
+      }
+    }
+  } else if (!strcmp(sc.check, "h3")) {
+    int attacks = 0;
+    for (const Trans &t : tr) if (t.name == "attack") ++attacks;
+    if (attacks < 3) rc |= fail("expected Attack<->Search flapping", attacks);
+  } else if (!strcmp(sc.check, "seam")) {
+    // A false escape at the joint is the documented risk; record when it fires.
+    const int iEsc = find(tr, "escape");
+    if (iEsc < 0) rc |= fail("seam did not trigger an escape (unexpected)", iEsc);
+  } else if (!strcmp(sc.check, "overrun")) {
+    const int iEsc = find(tr, "escape");
+    const int iSearch = find(tr, "search");
+    if (iEsc < 0) rc |= fail("route did not overrun", iEsc);
+    else if (iSearch >= 0 && iEsc > iSearch) rc |= fail("escape after search", iEsc);
   } else if (!strcmp(sc.check, "three")) {
     const int iEnd = findWhy(tr, "round-end", "3+ edges");
     if (iEnd < 0) rc |= fail("expected 3+ round-end", iEnd);

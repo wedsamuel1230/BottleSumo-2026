@@ -81,7 +81,8 @@ void worldStep(double dt_s, int8_t left_pct, int8_t right_pct) {
   const double qy[4] = {kQreY, -kQreY, kQreY, -kQreY};
   for (int i = 0; i < 4; ++i) {
     const Pose s = toWorld(p, qx[i], qy[i]);
-    world.ir[i] = uint16_t(worldContains(s.x, s.y) ? kFloorAdc : kVoidAdc);
+    const bool seam = world_config.seam_void && fabs(s.y) < 2.5;
+    world.ir[i] = uint16_t((worldContains(s.x, s.y) && !seam) ? kFloorAdc : kVoidAdc);
   }
 
   // ToF: ray from the head along body +x against the bottle circle.

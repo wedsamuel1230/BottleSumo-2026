@@ -10,7 +10,7 @@ import os
 import sys
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else "out"
-SCEN = ["S1", "S2", "S5A", "S5B", "S6", "S7", "S8", "S9", "S11", "S12", "S16"]
+SCEN = ["S1", "S2", "S3", "S4", "S5A", "S5B", "S6", "S7", "S8", "S9", "S11", "S12", "S13", "S14", "S15", "S16", "S17", "S19", "S10"]
 COLORS = {
     "idle": "#8a8f98", "start-delay": "#6b7280", "route": "#2f6fed",
     "search": "#b8860b", "attack": "#c0392b", "escape": "#d35400",

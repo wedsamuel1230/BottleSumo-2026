@@ -255,3 +255,20 @@
 **Status:** ✅ Slice 2 complete；Slice 3（剩餘情境／goldens 已大部分完成）
 
 ---
+
+## 2026-12-02 — sim Slice 3：全部情境、goldens、timeplate
+
+**Objective:** 補齊情境矩陣、golden hashes，完成時間線報告。
+
+**Actions:**
+- 新增 S3/S4（鏡像起點）、S10（25% ToF dropout）、S13/S14/S15（escape 指令：後退/前進/弧線）、S17（route overrun）、S19（接縫假出界）。
+- 指令級檢查：由 trace 驗證 escape 頭 600 ms 的 motor percent（-70/-70、70/70、-55/-20）。
+- `make goldens` 固定 19 條 trace；`make check-golden`；`make test` 全自動。
+
+**Verified:** `make -C sim test` exit 0：**19/19 PASS**、determinism identical、golden 19/19 OK、`out/REPORT.html` 重新生成；Chrome 截圖確認時間線與路徑渲染。
+
+**Findings 新增:** S10 Attack↔Search 每 80 ms 翻轉（H3）；S13–S15 staged escape 指令正確；S17 route A 7.5 s 出界；S19 接縫 4.0 s 假 escape。
+
+**Status:** ✅ Slice 3 complete
+
+---

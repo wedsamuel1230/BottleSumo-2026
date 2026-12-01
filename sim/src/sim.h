@@ -20,6 +20,7 @@ extern MotorState motor;
 extern int tof_mm;            // < 0 = no target, else valid mm (bottle truth)
 extern int tof_stop_after_ms; // -1 = never; stop publishing after this delay
 extern int tof_override;  // >=0: scripted ToF value (S11)
+extern int dropout_every;   // >0: every Nth ToF publish is 0 (S10)
 extern int first_attack_truth;
 extern uint32_t first_attack_t;
 extern int void_after_ms;     // -1 = never; force IR void after this delay

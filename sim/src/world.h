@@ -12,6 +12,7 @@ struct WorldConfig {
   bool infinite = false;    // kinematics-only: no edges, no bottle range limit
   double north_offset = -350; // senior layout: north board shifted along x
   bool bottle = true;
+  bool seam_void = false;   // joint tape reads as void (S19)
   double bottle_x = 0, bottle_y = 0, bottle_r = 55;
   double start_x = -700, start_y = 600, start_theta_deg = -40.60;
 };

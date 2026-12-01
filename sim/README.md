@@ -14,10 +14,12 @@ make -C sim test       # all scenarios + determinism + report + golden hashes
 open sim/out/REPORT.html
 ```
 
-Scenarios: `S1 S2` route A/B on the real arena; `S5A S5B` open-loop kinematics;
-`S6` route ignores the ToF; `S7` real target closes to ≤350 mm before Attack;
-`S8 S9` empty ToF window still attacks; `S11` ToF failure → Hold; `S12` Escape →
-Search → Attack; `S16` 3+ edges → round end.
+Scenarios: `S1 S2` route A/B on the real arena; `S3 S4` mirrored start; `S5A S5B`
+open-loop kinematics; `S6` route ignores the ToF; `S7` real target closes to
+≤350 mm before Attack; `S8 S9` empty ToF window still attacks; `S10` 25 % ToF
+dropout flapping; `S11` ToF failure → Hold; `S12` Escape → Search → Attack;
+`S13 S14 S15` staged escape commands (back / forward / arc); `S16` 3+ edges →
+round end; `S17` route A overruns the arena; `S19` joint seam false escape.
 
 ## Architecture
 
@@ -55,6 +57,15 @@ conclusions.
 - **H5**: Route ignores the ToF entirely; a bottle 300 mm ahead does not
   interrupt the route (S6).
 - **H6**: 3+ edge bits end the round, they do not escape (S16).
+- **Staged escape** is bit-exact in the loop: front pair backs 70/70 (S13), rear
+  pair drives 70/70 (S14), side pair arcs 55/20 (S15); route A overruns the
+  arena at ≈7.5 s and escapes (S17).
+- **Search flapping**: a 25 % ToF dropout alternates Attack (0) with Search
+  (>400 mm) every 80 ms; Search restarts its 3.5 s advance each time, so the
+  spin phase never runs (S10).
+- **Seam risk**: with the joint tape reading as void, route A fires a false
+  escape at ≈4.0 s while crossing the seam (S19) — tape reflectance must be
+  measured before trusting mid-field edge events.
 - Route A from the nominal start leaves the arena at ≈7.5 s (S1); route B
   completes at 6.3 s and ends 627 mm from the bottle (S2).
 

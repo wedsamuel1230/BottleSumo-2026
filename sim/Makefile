@@ -35,7 +35,7 @@ $(BUILD)/bottlesumo-sim: $(OBJS)
 	$(CXX) $(CXXFLAGS) $^ -o $@
 
 STL ?= /Users/wed/Downloads/robot-bottlesumo.stl
-SCEN = S1 S2 S5A S5B S6 S7 S8 S9 S11 S12 S16
+SCEN = S1 S2 S3 S4 S5A S5B S6 S7 S8 S9 S11 S12 S13 S14 S15 S16 S17 S19 S10
 
 scenarios: all
 	mkdir -p out
