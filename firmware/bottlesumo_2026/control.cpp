@@ -22,7 +22,8 @@ namespace bs {
 namespace {
 
 constexpr uint32_t CONTROL_BUDGET_US = 1500;
-constexpr uint32_t DRIVE_LEASE_MS = 500;   // Debug dead-man
+constexpr uint32_t DRIVE_LEASE_MS = 1500; // Debug dead-man; a background browser
+                                          // tab throttles timers to ~1 Hz
 
 struct Button {
   bool stable = false;
@@ -88,6 +89,12 @@ struct Machine {
   bool clearing = false;
   uint32_t clearSince = 0;
 
+  // Escape sequencing. The straight move is latched when Escape starts so a
+  // one-sample flicker cannot cut it short.
+  StraightMove escapeStraight = StraightMove::None;
+  uint32_t escapeSince = 0;
+  int8_t escapeTurn = 0; // +1 = pivot right, -1 = pivot left, 0 = unset
+
   uint32_t holdSince = 0;
   uint32_t lastDriveAt = 0;
 
@@ -111,6 +118,7 @@ void change(State next, const char *why) {
   m.state = next;
   m.stateSince = millis();
   snprintf(m.event, sizeof(m.event), "%s", why ? why : "");
+  Serial.printf("state %s (%s)\n", stateName(next), why ? why : "");
 }
 
 bool matchState() {
@@ -237,6 +245,11 @@ void enterAttack() {
 
 void enterEscape() {
   m.clearing = false;
+  // Lock the pivot side from the mask that starts the escape. Recomputing it
+  // every tick lets a changing mask flip the robot mid-turn.
+  m.escapeTurn = pivotDirection(m.edges, m.spinDirection);
+  m.escapeStraight = straightMoveFor(m.edges);
+  m.escapeSince = millis();
   change(State::Escape, "edge");
 }
 
@@ -261,18 +274,38 @@ void enterDebug() {
 }
 
 void tickEscape(uint32_t now) {
-  if (m.edges == 0) {
-    if (!m.clearing) {
-      m.clearing = true;
-      m.clearSince = now;
-    }
-    if (now - m.clearSince >= ESCAPE_CLEAR_MS) enterSearch("edge clear");
-    else robotStop();
+  if (m.edges) m.clearing = false;
+
+  // 1. latched straight move (front backs, rear drives)
+  // 2. pivot away while a single row still sees the edge
+  // 3. after the bits clear, keep pivoting for ESCAPE_ROTATE_MS
+  const EscapeStep step =
+      escapeStep(m.escapeStraight, m.edges, now - m.escapeSince, m.escapeTurn);
+  if (step.stage == EscapeStage::Straight) {
+    motorCommand(step.cmd.left, step.cmd.right, now);
     return;
   }
-  m.clearing = false;
-  const Reaction r = reactionFor(m.edges);
-  motorCommand(r.left, r.right, now);
+  m.escapeStraight = StraightMove::None;
+  if (step.stage != EscapeStage::None) {
+    motorCommand(step.cmd.left, step.cmd.right, now);
+    return;
+  }
+
+  if (!m.clearing) {
+    m.clearing = true;
+    m.clearSince = now;
+  }
+  const uint32_t clearMs = now - m.clearSince;
+  if (clearMs >= ESCAPE_ROTATE_MS && clearMs >= ESCAPE_CLEAR_MS) {
+    enterSearch("edge clear");
+    return;
+  }
+  if (clearMs < ESCAPE_ROTATE_MS && m.escapeTurn != 0) {
+    motorCommand(int8_t(m.escapeTurn * ESCAPE_ROTATE_PWM),
+                 int8_t(-m.escapeTurn * ESCAPE_ROTATE_PWM), now);
+  } else {
+    robotStop();
+  }
 }
 
 void tickSearch(uint32_t now) {
@@ -338,8 +371,17 @@ void tickRoute(uint32_t now) {
   }
   // The first leg is the opening charge: always 100/100 straight. Its
   // duration still comes from the table; later legs use their own left/right.
-  if (m.segment == 0) motorCommand(100, 100, now);
-  else motorCommand(s.left, s.right, now);
+  const int8_t left = m.segment == 0 ? 100 : s.left;
+  const int8_t right = m.segment == 0 ? 100 : s.right;
+  motorCommand(left, right, now);
+
+  // Bench trace: proves this state is ticking and what it commands.
+  static uint32_t lastLog = 0;
+  if (now - lastLog >= 500) {
+    lastLog = now;
+    Serial.printf("route seg=%u/%u cmd=%d,%d fwd=%lu ms\n", m.segment, count, left,
+                  right, (unsigned long)robotForwardMs());
+  }
 }
 
 void tickCalibration(uint32_t now) {
@@ -370,6 +412,53 @@ void handleEdgeGuard(uint32_t now) {
   if (m.state == State::Escape) tickEscape(now);
 }
 
+// Serial bench keys: drive Debug without the web page.
+//   f forward, b backward, l turn left, r turn right, s stop.
+int8_t benchLeft = 0;
+int8_t benchRight = 0;
+bool benchActive = false;
+
+void pollSerialBench() {
+  while (Serial.available()) {
+    const char key = char(Serial.read());
+    switch (key) {
+      case 'f': benchLeft = 100; benchRight = 100; break;
+      case 'b': benchLeft = -100; benchRight = -100; break;
+      case 'l': benchLeft = -100; benchRight = 100; break;
+      case 'r': benchLeft = 100; benchRight = -100; break;
+      case 's': benchLeft = 0; benchRight = 0; break;
+      case '1':
+      case '2': {
+        Command start{};
+        start.kind = key == '1' ? CommandKind::StartA : CommandKind::StartB;
+        controlPost(start);
+        Serial.printf("bench start %c\n", key);
+        continue;
+      }
+      case 'x': {
+        Command stop{};
+        stop.kind = CommandKind::Stop;
+        controlPost(stop);
+        Serial.println("bench stop");
+        continue;
+      }
+      default: continue;
+    }
+    benchActive = true;
+    Serial.printf("bench %c -> %d,%d\n", key, benchLeft, benchRight);
+  }
+  if (!benchActive) return;
+  Command command{};
+  if (m.state != State::Debug) {
+    command.kind = CommandKind::DebugEnter;
+  } else {
+    command.kind = CommandKind::Drive;
+    command.left = benchLeft;
+    command.right = benchRight;
+  }
+  controlPost(command);
+}
+
 void handleCommands() {
   Command command{};
   while (commands && xQueueReceive(commands, &command, 0) == pdTRUE) {
@@ -378,7 +467,11 @@ void handleCommands() {
       case CommandKind::StartB:
         if (m.state == State::Idle && !m.inhibited) {
           m.division = command.kind == CommandKind::StartA ? Division::A : Division::B;
+          Serial.printf("start %c accepted\n", command.kind == CommandKind::StartA ? 'A' : 'B');
           enterStartDelay(calibrated() ? "start" : "start warn");
+        } else {
+          Serial.printf("start ignored, state=%s inhibited=%d\n", stateName(m.state),
+                        int(m.inhibited));
         }
         break;
       case CommandKind::Stop:
@@ -398,7 +491,22 @@ void handleCommands() {
       case CommandKind::Drive:
         if (m.state == State::Debug) {
           m.lastDriveAt = millis();
+          static int8_t loggedLeft = 0;
+          static int8_t loggedRight = 0;
+          static bool haveLogged = false;
+          if (!haveLogged || command.left != loggedLeft || command.right != loggedRight) {
+            loggedLeft = command.left;
+            loggedRight = command.right;
+            haveLogged = true;
+            Serial.printf("drive %d,%d\n", command.left, command.right);
+          }
           motorCommand(command.left, command.right, millis());
+        } else {
+          static uint32_t lastIgnore = 0;
+          if (millis() - lastIgnore >= 500) {
+            lastIgnore = millis();
+            Serial.printf("drive ignored, state=%s\n", stateName(m.state));
+          }
         }
         break;
       case CommandKind::CalibrateFloor:
@@ -450,8 +558,18 @@ void handleCommands() {
   }
 }
 
-void tickDebug(uint32_t now) {
-  if (now - m.lastDriveAt > DRIVE_LEASE_MS) robotStop();
+void tickDebug(uint32_t) {
+  // Compare against a fresh millis(): the caller's `now` is older than the
+  // command timestamp, and uint32 underflow would expire the lease instantly.
+  const uint32_t t = millis();
+  if (t - m.lastDriveAt > DRIVE_LEASE_MS) {
+    static uint32_t lastStopLog = 0;
+    if (t - lastStopLog >= 1000) {
+      lastStopLog = t;
+      Serial.println("debug lease: stop");
+    }
+    robotStop();
+  }
 }
 
 void publish(uint32_t now) {
@@ -559,7 +677,7 @@ void controlTask(void *arg) {
   Button a, b;
   for (;;) {
     const uint32_t startUs = micros();
-    const uint32_t now = millis();
+    uint32_t now = millis();
 
     uint16_t tofMm = 0;
     uint32_t tofAt = 0;
@@ -574,7 +692,11 @@ void controlTask(void *arg) {
     const uint8_t raw = m.cal.rawEdges(m.ir, m.filter.confirmed);
     m.edges = m.filter.update(now, raw);
 
+    pollSerialBench();
     handleCommands();
+    // Commands stamp stateSince/roundStart with millis(); refresh now so the
+    // unsigned comparisons below cannot wrap and fire immediately.
+    now = millis();
 
     if (a.update(digitalRead(PIN_BUTTON_A) == HIGH, now)) {
       Command c;
@@ -628,6 +750,9 @@ void controlTask(void *arg) {
       }
     }
 
+    // movement_test re-applies its outputs every loop iteration; keep the same
+    // invariant so the bridge never sits in a half-written state.
+    robotReapply();
     publish(now);
     timingRecord(g_controlTiming, micros() - startUs, CONTROL_BUDGET_US);
     vTaskDelayUntil(&wake, pdMS_TO_TICKS(CONTROL_MS));

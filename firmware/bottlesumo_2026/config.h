@@ -11,8 +11,8 @@ constexpr char VERSION[] = "2026.1";
 // ---------------------------------------------------------------------------
 // Pins (ESP32-S3 DevKitC-1 N16R8, v2 board, confirmed)
 // ---------------------------------------------------------------------------
-constexpr uint8_t PIN_PWM[2] = {13, 10};  // left, right
-constexpr uint8_t PIN_DIR[2] = {14, 11};
+constexpr uint8_t PIN_PWM[2] = {10, 13};  // left, right (movement-test harness)
+constexpr uint8_t PIN_DIR[2] = {11, 14};
 // Bench finding: a low PWM input with duty 0 ran the wheel at full speed, so
 // the driver input is active low. Command 0 = stop, 100 = full.
 constexpr bool PWM_ACTIVE_LOW[2] = {true, true};
@@ -45,8 +45,7 @@ constexpr uint32_t ROUND_END_MS = 3000;   // RoundEnd -> Idle
 constexpr uint32_t TOF_STALE_MS = 250;
 constexpr uint32_t TOF_TIMEOUT_MS = 80;   // one measurement budget is 33 ms
 constexpr uint32_t PWM_HZ = 20000;        // motor listing: 15-25 kHz
-constexpr uint8_t PWM_BITS = 8;
-constexpr uint32_t REVERSAL_OFF_MS = 25;
+constexpr uint8_t PWM_BITS = 8;           // ledc / analogWrite resolution
 
 // ---------------------------------------------------------------------------
 // IR calibration
@@ -97,14 +96,29 @@ constexpr int8_t ATTACK_SPEED = 100;
 constexpr uint16_t FORWARD_MM_PER_S = 250;
 
 // Edge reactions, percent of full duty. Positive = forward on that wheel.
-// Turn right = left forward, right backward; turn left is the mirror.
-// "Slight" is a forward arc: fast wheel 40 %, inner wheel 20 %.
+// A right turn is left wheel forward + right wheel backward; left is the
+// mirror. "Slight" is a gentle forward arc: fast wheel EDGE_SLIGHT_FAST,
+// inner wheel EDGE_SLIGHT_SLOW.
 constexpr int8_t EDGE_FORWARD = 70;
 constexpr int8_t EDGE_BACKWARD = 70;
 constexpr int8_t EDGE_TURN_30 = 35;
-constexpr int8_t EDGE_TURN_50 = 55;
 constexpr int8_t EDGE_SLIGHT_FAST = 40;
 constexpr int8_t EDGE_SLIGHT_SLOW = 20;
+
+// A side pair lies along an edge, so spinning in place can swing the rear
+// corner back onto it. Retreat in an arc instead: the outer wheel is faster.
+constexpr int8_t EDGE_ARC_FAST = 55;
+constexpr int8_t EDGE_ARC_SLOW = 20;
+
+// Staged escape for a single row of sensors (see rules.h):
+//   1. straight: front row backs at EDGE_BACKWARD, rear row drives at
+//      EDGE_FORWARD, for ESCAPE_STRAIGHT_MS;
+//   2. pivot away from the last side at ESCAPE_ROTATE_PWM, for at least
+//      ESCAPE_ROTATE_MS and until the edge bits clear.
+// A bit on the opposite row aborts the straight step immediately.
+constexpr uint16_t ESCAPE_STRAIGHT_MS = 700;
+constexpr uint16_t ESCAPE_ROTATE_MS = 350;
+constexpr int8_t ESCAPE_ROTATE_PWM = 60;
 
 constexpr uint16_t SEARCH_SPIN_MS = 2500;    // 2025 SPIN_SEARCH_TIME
 constexpr uint16_t SEARCH_ADVANCE_MS = 3500; // 2025 FOWARD_SERACH_TIME

@@ -42,14 +42,18 @@ during a full round before trusting the headroom.
 | `Route` | runtime per-division segment table; the first leg is always a 100/100 straight charge | table end, edge |
 | `Search` | advance 3 500 ms ↔ spin 2 500 ms | ToF ≤ 350 mm, edge |
 | `Attack` | forward while ToF ≤ 400 mm | target lost/far, edge |
-| `Escape` | operator edge table: all clear 70 % forward, front pair 70 % back, rear pair 70 % forward, singles/side pairs turn, diagonals arc gently; 3+ sensors stop | edges clear 40 ms, or the 2-minute round limit |
+| `Escape` | a single row of sensors moves straight first: front row (FL, FR, FL+FR) backs at `EDGE_BACKWARD`, rear row (RL, RR, RL+RR) drives at `EDGE_FORWARD`, both for `ESCAPE_STRAIGHT_MS`; a bit on the opposite row aborts that move; then pivots away at `ESCAPE_ROTATE_PWM`; side pairs (FL+RL, FR+RR) back and arc away at `EDGE_ARC_FAST/EDGE_ARC_SLOW`; diagonals use the table; 3+ sensors stop | clear for `max(ESCAPE_CLEAR_MS, ESCAPE_ROTATE_MS)`, or the 2-minute round limit |
 | `Hold` | motors off, 3 500 ms after a close push | timer |
 | `RoundEnd` | stop; 3+ IR channels off the table, 2-minute limit, or stop command | 3 s, then `Idle` |
 
 Priority inside one tick: OTA inhibit > 3+ stop > escape > round timeout >
-the current state. Escape keeps reacting for as long as any edge bit is set;
-it returns to `Search` (forward) after the bits stay clear for 40 ms. The
-2-minute limit still ends the round.
+the current state. Inside Escape, the straight move latched at entry runs for
+`ESCAPE_STRAIGHT_MS` even after its own bits clear; a bit on the opposite row
+ends it at once. The robot then pivots away from the last side at
+`ESCAPE_ROTATE_PWM`, keeps pivoting while a single row still sees the edge,
+and after the bits clear keeps the pivot for `max(ESCAPE_CLEAR_MS,
+ESCAPE_ROTATE_MS)` before returning to `Search`. The 2-minute limit still ends
+the round.
 
 `Route` is a per-division segment table with up to 8 segments. Edit it on the
 bench page: one `left,right,ms` line per segment. **Save** writes NVS and the
@@ -72,19 +76,17 @@ spin direction after each cycle.
 | Signal | GPIO |
 | --- | --- |
 | IR FL / FR / RL / RR | 4 / 1 / 5 / 2 |
-| Left PWM / DIR | 13 / 14 |
-| Right PWM / DIR | 10 / 11 |
+| Left PWM / DIR | 10 / 11 |
+| Right PWM / DIR | 13 / 14 |
 | I2C SDA / SCL | 17 / 16 |
 | ToF XSHUT (center, address 0x31) | 7 |
 | Button A (SW2) / Button B (SW3) | 42 / 41 |
 | LEDs | 48, 47 |
 
-`config.h` currently swaps the two motor signal pairs against the Eagle
-harness: the schematic's left motor is 10/11 and the right is 13/14, while the
-firmware maps left to 13/14 and right to 10/11. Treat that as a bench mapping,
-not a schematic change; re-check the harness and wheel direction before a
-powered drive. `PWM_ACTIVE_LOW = {true, true}` and
-`FORWARD_LEVEL = {true, false}` also come from the movement bench.
+`config.h` matches the bench-proven `movement_test` harness: PWM = GPIO10/13
+(yellow), DIR = GPIO11/14 (orange), `PWM_ACTIVE_LOW = {true, true}` and
+`FORWARD_LEVEL = {true, false}`. PWM is 20 kHz/8-bit through `ledcWrite`, with
+an on/off fallback if the attach fails.
 
 ## 4. Build
 
@@ -204,7 +206,7 @@ prove direction, angle or escape direction.
 | 6 | Table, clear route | Start A | first leg is 100/100 straight, then the configured legs, then `search`; `前進` accumulates |
 | 7 | Table, bottle at 30–40 cm | Start A, let it search | `attack` at ≤350 mm, push forward |
 | 8 | Bottle removed during attack | Start A | `hold` for 3.5 s, then `search` |
-| 9 | One sensor over the edge | Debug off, start | `escape` reacts within 20–25 ms; keeps reacting while the bit holds; 40 ms clear, then `search` forward |
+| 9 | One sensor over the edge | Debug off, start | `escape` reacts within 20–25 ms; a front-only bit (FL, FR or both) backs ~700 ms then pivots away; a rear-only bit (RL, RR or both) drives forward ~700 ms then pivots; FL+RL or FR+RR backs and arcs away; 40 ms clear, then `search` forward |
 | 10 | Three sensors over the edge | start | state `round-end`, motors stop, no escape |
 | 11 | Full 120 s round | start | no deadlock; record `ctrlUs`, `netUs`, `ctrlMiss`, `netMiss` and `前進` |
 | 12 | Any round end | wait 3 s | state returns to `idle` without a command |

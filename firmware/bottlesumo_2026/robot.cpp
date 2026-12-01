@@ -8,14 +8,7 @@
 namespace bs {
 namespace {
 
-struct Wheel {
-  bool attached = false;
-  int8_t direction = 0;   // 1 forward, -1 reverse, 0 unknown
-  uint8_t duty = 0;       // commanded magnitude, 0..100
-  uint32_t idleSince = 0;
-};
-
-Wheel wheels[2];
+bool pwmReady = false;    // LEDC attached; false falls back to on/off
 
 // Forward odometry. The motors have no usable encoder in this firmware, so
 // this is commanded forward time weighted by duty. It is a repeatable tuning
@@ -32,56 +25,79 @@ void closeForward(uint32_t now) {
   forwardActive = false;
 }
 
-constexpr uint16_t idleDuty() { return (1u << PWM_BITS) - 1; }
+// ---------------------------------------------------------------------------
+// Motors — direct port of firmware/movement_test's bench-proven layer.
+// PWM = GPIO10/13, DIR = GPIO11/14, input active-low, duty 0..255 (0 = full).
+// ---------------------------------------------------------------------------
+constexpr uint8_t DUTY_MAX = 255;
 
-uint16_t driverDuty(uint8_t pct) {
-  const uint32_t span = (1u << PWM_BITS) - 1;
-  const uint32_t on = (span * pct) / 100u;
-  return uint16_t(PWM_ACTIVE_LOW[0] ? span - on : on);
+uint8_t idleDuty() { return PWM_ACTIVE_LOW[0] ? DUTY_MAX : 0; }
+
+uint8_t rawDuty(uint8_t wheel, uint8_t duty) {
+  return PWM_ACTIVE_LOW[wheel] ? uint8_t(DUTY_MAX - duty) : duty;
 }
 
-void writeWheel(uint8_t i, uint8_t pct) {
-  // PWM_ACTIVE_LOW is per driver; the duty inversion is the same bit width.
-  const uint32_t span = (1u << PWM_BITS) - 1;
-  const uint32_t on = (span * pct) / 100u;
-  ledcWrite(PIN_PWM[i], uint16_t(PWM_ACTIVE_LOW[i] ? span - on : on));
+void parkAllPins() {
+  for (uint8_t i = 0; i < 2; ++i) {
+    pinMode(PIN_PWM[i], OUTPUT);
+    digitalWrite(PIN_PWM[i], idleDuty() >= 128 ? HIGH : LOW);
+    pinMode(PIN_DIR[i], OUTPUT);
+    digitalWrite(PIN_DIR[i], LOW);
+  }
 }
 
-void setDirection(uint8_t i, int8_t direction) {
-  const bool forward = direction > 0;
-  digitalWrite(PIN_DIR[i], forward ? FORWARD_LEVEL[i] : !FORWARD_LEVEL[i]);
-  wheels[i].direction = direction;
+void attachPwm() {
+  const bool left = ledcAttach(PIN_PWM[0], PWM_HZ, PWM_BITS);
+  const bool right = ledcAttach(PIN_PWM[1], PWM_HZ, PWM_BITS);
+  pwmReady = left && right;
+  if (!pwmReady) {
+    ledcDetach(PIN_PWM[0]);
+    ledcDetach(PIN_PWM[1]);
+    for (uint8_t i = 0; i < 2; ++i) pinMode(PIN_PWM[i], OUTPUT);
+  }
+  Serial.printf("PWM %s (L GPIO%u, R GPIO%u, %lu Hz, %u bit)\n",
+                pwmReady ? "ok" : "FAIL", PIN_PWM[0], PIN_PWM[1],
+                (unsigned long)PWM_HZ, PWM_BITS);
 }
 
-// Percent command with a reversal dwell: never flip DIR while the driver is
-// still conducting.
-void applyWheel(uint8_t i, int8_t pct, uint32_t now) {
-  Wheel &w = wheels[i];
-  if (pct > 100) pct = 100;
-  if (pct < -100) pct = -100;
-  const int8_t want = pct > 0 ? 1 : (pct < 0 ? -1 : 0);
-  const uint8_t magnitude = uint8_t(pct < 0 ? -pct : pct);
+void writePwm(uint8_t wheel, uint8_t duty) {
+  if (pwmReady) {
+    ledcWrite(PIN_PWM[wheel], rawDuty(wheel, duty));
+  } else {
+    digitalWrite(PIN_PWM[wheel], rawDuty(wheel, duty) >= 128 ? HIGH : LOW);
+  }
+}
 
-  if (want != 0 && w.direction != 0 && want != w.direction && w.duty != 0) {
-    writeWheel(i, 0);
-    w.duty = 0;
-    w.idleSince = now;
-    return;
+void stopMotors() {
+  writePwm(0, 0);
+  writePwm(1, 0);
+}
+
+// Signed duty per wheel, -255..255, exactly like movement_test's Drive.
+struct Drive {
+  int left = 0;
+  int right = 0;
+};
+Drive drive;
+
+void applyOutputs() {
+  const int duty[2] = {drive.left, drive.right};
+  for (uint8_t i = 0; i < 2; ++i) {
+    const int magnitude = duty[i] < 0 ? -duty[i] : duty[i];
+    if (magnitude == 0) {
+      writePwm(i, 0); // rest the PWM input, leave DIR alone
+      continue;
+    }
+    const bool forwards = duty[i] > 0;
+    digitalWrite(PIN_DIR[i], (forwards == FORWARD_LEVEL[i]) ? HIGH : LOW);
+    writePwm(i, uint8_t(magnitude));
   }
-  if (want != w.direction && w.duty != 0) {
-    writeWheel(i, 0);
-    w.duty = 0;
-    w.idleSince = now;
-    return;
-  }
-  if (want != w.direction && now - w.idleSince < REVERSAL_OFF_MS) {
-    writeWheel(i, 0);
-    w.duty = 0;
-    return;
-  }
-  if (want != w.direction) setDirection(i, want);
-  writeWheel(i, magnitude);
-  w.duty = magnitude;
+}
+
+// Percent command (-100..100) mapped onto the movement-test duty scale.
+void setDrivePercent(int8_t left, int8_t right) {
+  drive.left = int(left) * DUTY_MAX / 100;
+  drive.right = int(right) * DUTY_MAX / 100;
 }
 
 // ---------------------------------------------------------------------------
@@ -121,12 +137,7 @@ void recoverAddress() {
 void robotBegin() {
   // Park the PWM input at its resting level before anything else: with an
   // active-low driver a low output would run the wheel.
-  for (uint8_t i = 0; i < 2; ++i) {
-    pinMode(PIN_PWM[i], OUTPUT);
-    digitalWrite(PIN_PWM[i], PWM_ACTIVE_LOW[i] ? HIGH : LOW);
-    pinMode(PIN_DIR[i], OUTPUT);
-    digitalWrite(PIN_DIR[i], !FORWARD_LEVEL[i]);
-  }
+  parkAllPins();
   for (uint8_t pin : PIN_LED) {
     pinMode(pin, OUTPUT);
     digitalWrite(pin, LOW);
@@ -135,11 +146,8 @@ void robotBegin() {
   pinMode(PIN_BUTTON_A, INPUT);
   pinMode(PIN_BUTTON_B, INPUT);
 
-  wheels[0] = wheels[1] = Wheel{};
-  for (uint8_t i = 0; i < 2; ++i) {
-    wheels[i].attached = ledcAttach(PIN_PWM[i], PWM_HZ, PWM_BITS);
-    writeWheel(i, 0);
-  }
+  attachPwm();
+  stopMotors();
 
   analogReadResolution(12);
   analogSetAttenuation(ADC_11db);
@@ -153,10 +161,8 @@ void robotStop() {
   portENTER_CRITICAL(&forwardMux);
   closeForward(millis());
   portEXIT_CRITICAL(&forwardMux);
-  for (uint8_t i = 0; i < 2; ++i) {
-    writeWheel(i, 0);
-    wheels[i].duty = 0;
-  }
+  drive = Drive{};
+  stopMotors();
 }
 
 void motorCommand(int8_t left, int8_t right, uint32_t now) {
@@ -167,9 +173,13 @@ void motorCommand(int8_t left, int8_t right, uint32_t now) {
   forwardDuty = forward ? uint8_t(left < right ? left : right) : 0;
   forwardLastAt = now;
   portEXIT_CRITICAL(&forwardMux);
-  applyWheel(0, left, now);
-  applyWheel(1, right, now);
+  setDrivePercent(left, right);
+  applyOutputs();
 }
+
+// movement_test re-applies its outputs on every loop; do the same each tick so
+// nothing can leave the bridge in a half-written state.
+void robotReapply() { applyOutputs(); }
 
 uint32_t robotForwardMs() {
   portENTER_CRITICAL(&forwardMux);

@@ -53,10 +53,12 @@ static void testEscapeTable() {
   check(rr.left == -EDGE_TURN_30 && rr.right == EDGE_TURN_30, "RR (A3) turns left 30");
 
   const Reaction left = reactionFor(0b0101); // FL + RL
-  check(left.left == EDGE_TURN_50 && left.right == -EDGE_TURN_50, "left side turns right 50");
+  check(left.left == -EDGE_ARC_FAST && left.right == -EDGE_ARC_SLOW,
+        "left side backs and arcs right");
 
   const Reaction right = reactionFor(0b1010); // FR + RR
-  check(right.left == -EDGE_TURN_50 && right.right == EDGE_TURN_50, "right side turns left 50");
+  check(right.left == -EDGE_ARC_SLOW && right.right == -EDGE_ARC_FAST,
+        "right side backs and arcs left");
 
   const Reaction diagA = reactionFor(0b0110); // RL + FR = A0 + A2
   check(diagA.left == EDGE_SLIGHT_FAST && diagA.right == EDGE_SLIGHT_SLOW,
@@ -149,8 +151,70 @@ static void testDebounce() {
   check(filter.update(31, 0b0000) == 0, "release confirmed after 15 ms");
 }
 
+// The staged escape: one row of sensors moves straight first (front backs,
+// rear advances), then the robot pivots away. A bit on the opposite row
+// aborts the straight move and falls back to the table.
+static void testEscapeSequence() {
+  // Front row: retreat first, then pivot right with the supplied fallback.
+  EscapeStep s = escapeStep(StraightMove::Backward, 0b0011, 0, 1);
+  check(s.stage == EscapeStage::Straight, "front pair starts with a retreat");
+  check(s.cmd.left == -EDGE_BACKWARD && s.cmd.right == -EDGE_BACKWARD,
+        "retreat backs at EDGE_BACKWARD");
+  s = escapeStep(StraightMove::Backward, 0b0011, ESCAPE_STRAIGHT_MS - 1u, 1);
+  check(s.stage == EscapeStage::Straight, "retreat runs the full window");
+  s = escapeStep(StraightMove::Backward, 0b0011, ESCAPE_STRAIGHT_MS, 1);
+  check(s.stage == EscapeStage::Pivot, "front row pivots after the window");
+  check(s.cmd.left == ESCAPE_ROTATE_PWM && s.cmd.right == -ESCAPE_ROTATE_PWM,
+        "symmetric pair keeps the fallback direction");
+
+  // Rear row: advance first, then pivot.
+  s = escapeStep(StraightMove::Forward, 0b1100, 0, 1);
+  check(s.stage == EscapeStage::Straight, "rear pair starts forward");
+  check(s.cmd.left == EDGE_FORWARD && s.cmd.right == EDGE_FORWARD,
+        "rear pair drives at EDGE_FORWARD");
+  s = escapeStep(StraightMove::Forward, 0b1100, ESCAPE_STRAIGHT_MS, 1);
+  check(s.stage == EscapeStage::Pivot, "rear row pivots after the window");
+
+  // A single sensor pivots away from its side.
+  s = escapeStep(StraightMove::None, 0b0001, 0, 1);
+  check(s.stage == EscapeStage::Pivot && s.cmd.left == ESCAPE_ROTATE_PWM,
+        "FL pivots right");
+  s = escapeStep(StraightMove::None, 0b0010, 0, -1);
+  check(s.stage == EscapeStage::Pivot && s.cmd.left == -ESCAPE_ROTATE_PWM,
+        "FR pivots left");
+  s = escapeStep(StraightMove::None, 0b1000, 0, -1);
+  check(s.stage == EscapeStage::Pivot && s.cmd.left == -ESCAPE_ROTATE_PWM,
+        "RR pivots left");
+  // The latched side wins over a later bit change.
+  s = escapeStep(StraightMove::None, 0b0010, 0, 1);
+  check(s.stage == EscapeStage::Pivot && s.cmd.left == ESCAPE_ROTATE_PWM,
+        "latched side is not recomputed from the current bit");
+
+  // The opposite row aborts the straight move.
+  s = escapeStep(StraightMove::Backward, 0b0110, 0, 1); // RL + FR
+  check(s.stage == EscapeStage::Table, "a rear bit aborts the retreat");
+  check(s.cmd.left == EDGE_SLIGHT_FAST && s.cmd.right == EDGE_SLIGHT_SLOW,
+        "abort uses the table reaction");
+  s = escapeStep(StraightMove::Forward, 0b0101, 0, 1); // FL + RL
+  check(s.stage == EscapeStage::Table, "a front bit aborts the advance");
+  check(s.cmd.left == -EDGE_ARC_FAST && s.cmd.right == -EDGE_ARC_SLOW,
+        "side pair backs and arcs away");
+
+  // Its own row clearing does not cut the straight move short.
+  s = escapeStep(StraightMove::Backward, 0b0000, 100, 1);
+  check(s.stage == EscapeStage::Straight, "retreat continues after its bit clears");
+  s = escapeStep(StraightMove::None, 0b0000, 100, 1);
+  check(s.stage == EscapeStage::None && s.cmd.left == 0, "all clear is None");
+
+  // Pivot side selection.
+  check(pivotDirection(0b0011, -1) == -1, "pair keeps the fallback direction");
+  check(pivotDirection(0b0001, -1) == 1, "FL forces a right pivot");
+  check(pivotDirection(0b1010, 1) == -1, "right pair forces a left pivot");
+}
+
 int main() {
   testEscapeTable();
+  testEscapeSequence();
   testCalibrationHighPolarity();
   testCalibrationLowPolarity();
   testCalibrationRejectsTinyGap();

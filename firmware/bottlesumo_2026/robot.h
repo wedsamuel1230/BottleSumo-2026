@@ -8,6 +8,7 @@ namespace bs {
 void robotBegin();                      // safe motor levels first, then I/O
 void robotStop();                       // both wheels to their idle level
 void motorCommand(int8_t left, int8_t right, uint32_t now);
+void robotReapply();                    // re-assert the last output this tick
 uint32_t robotForwardMs(); // 100 %-equivalent forward time since reset
 uint32_t robotForwardCm(); // estimate from FORWARD_MM_PER_S
 void robotResetForward();

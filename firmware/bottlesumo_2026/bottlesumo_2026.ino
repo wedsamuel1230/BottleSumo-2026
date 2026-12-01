@@ -4,6 +4,7 @@
 //   net     : core 0, 5 ms, HTTP + ArduinoOTA
 // loop() stays empty on purpose.
 #include <Arduino.h>
+#include <esp_system.h>
 #include "config.h"
 #include "control.h"
 #include "net.h"
@@ -45,7 +46,7 @@ void tofTask(void *arg) {
 void setup() {
   Serial.begin(115200);
   delay(200);
-  Serial.printf("\nBottleSumo 2026 %s\n", VERSION);
+  Serial.printf("\nBottleSumo 2026 %s (reset %d)\n", VERSION, int(esp_reset_reason()));
 
   robotBegin();
   const bool tof = tofBegin();
