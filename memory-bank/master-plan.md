@@ -6,9 +6,9 @@
 3. [ ] **Phase 3: 收尾** — #4 決定、docs、commit + PR 人工 review（S5）。
 
 ## Upcoming Work
-- [ ] S1 duty 判別實驗（movement_test `+` 到 255 再 `f`；輪離地）＋ bottlesumo_2026 Serial 擷取。
-- [ ] S2 依證據修復（不盲改）。
-- [ ] S3/S4 bench 驗證；每步證據寫 `logs/`。
+- [ ] Sim Slice 2：geometry extractor、arena/bottle、QRE/ToF、route A/B traces。
+- [ ] Sim Slice 3：H1–H6 oracles、determinism、REPORT.md。
+- [ ] 依 sim 證據修 Attack/Search（新 branch 或 PR review）。
 
 ## Completed
 - [x] 馬達 wiring／極性／方向以 movement_test 實證並同步到 `bottlesumo_2026`（2026-12-01）。

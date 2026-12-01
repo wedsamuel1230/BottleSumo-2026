@@ -197,6 +197,39 @@
 **Lessons:**
 - [P0][LESSON] 同一個 tick 內「讀鐘 → 處理 command（再讀鐘寫 timestamp）→ 用舊鐘比較」係 underflow 溫床；command 後必須 refresh。
 
-**Status:** ⏳ In Progress（待實車四向／Start B／escape）
+## 2026-12-02 — robot-sim 計劃（GLM 5.3）
+
+**Objective:** 為 headless full-robot 模擬定案；解釋 Attack/Search 怪異。
+
+**Actions:**
+- 新 branch `codex/robot-sim`（由已 push 的 `codex/route-editor-forward-idle` 開出）。
+- GLM 5.3 完成最終計劃：`sim/PLAN.md`。採用 (b) 直接 link 未改動的 `control.cpp` + host stubs；唔 link `robot.cpp`/`net.cpp`/`.ino`。
+- 計劃確認 H1–H6，其中 **H1 係 Attack/Search 怪異主因**：ToF 無目標時 `robot.cpp:261-264` 回 0 但 `tofService()` 仍 true → `control.cpp:312` 將 0 當 ≤350 目標 → 空場都會 Attack 100/100。H2 Hold 在 ToF 健康時不可達；H3 每次 Search 都重開 3.5 s advance；H4 Escape→Search→Attack ≤2 ticks；H5 Route 完全忽略 ToF；H6 3+ 直接 RoundEnd。
+- 3 個 slice：S1 harness/kinematics（1 mm/0.01° oracle）→ S2 arena/bottle/sensors/traces（leg 時序）→ S3 oracles/determinism/REPORT。
+
+**Verified:** Manual: GLM 5.3 計劃已寫入 `sim/PLAN.md`；H1 由代碼路徑核對（robot.cpp:261-264、control.cpp:312、336-349）。
+
+**Decisions:**
+- [DEC] 模擬器先求「重現 firmware 真實決策」，唔急住修 firmware；H1 修正留待 sim 證實後另行 review。
+
+**Status:** ✅ Plan complete；Slice 1 未開始
+
+---
+
+## 2026-12-02 — sim Slice 1：control.cpp on a deterministic clock
+
+**Objective:** 用未改動的 `control.cpp` + host stubs 跑出可重現狀態時間線。
+
+**Actions:**
+- 新增 `sim/`：`Makefile`（`make -C sim`、`make -C sim test`）、`stubs/`（Arduino/Preferences/FreeRTOS queue+task）、`src/{host_shim,firmware_robot,main}.cpp`、`src/sim.h`。
+- 單執行緒；`vTaskDelayUntil` 就是 tick 邊界（+5 ms、40 ms ToF pipeline、epoch=30000 避開 roundStart==0）。
+- `sim/PLAN.md`（GLM 5.3）與 `sim/PLAN-REV2.md`（單執行緒修訂）都在 branch 內。
+
+**Verified:** `make -C sim test` 4/4 PASS，時間線：`start-delay@0`、`route@1000`、`search@9500`、`attack@9505`（`--tof none` 與 `300`）；`--tof 500` 無 Attack；`round-end(timeout)@120000`。host rules test 亦過。
+
+**Lessons:**
+- [P0][FACT] **H1 在模擬中重現**：無目標（ToF 0）都會在 route 結束後 5 ms 入 Attack 並保持到 timeout；Attack/Search 怪異源自這裡，不是 Search 邏輯。
+
+**Status:** ✅ Slice 1 complete；Slice 2（arena/geometry/sensors）未開始
 
 ---

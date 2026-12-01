@@ -15,18 +15,14 @@
 - 已排除：供電／mapping／極性（movement_test 全 duty 可動、cache diff 一致）。真因係兩個 uint32 underflow：Debug lease 與 Start roundStart。
 
 ## Current Task
-馬達同 Start 都已修好並用 Serial 實測：
-1) Debug lease 每 tick 到期：`tickDebug(now)` 用舊 `now` 減新 `lastDriveAt` → uint32 underflow。改用即時 `millis()`。
-2) Start 即刻 round-end：同一類 underflow —— command 喺 `handleCommands` 用 `millis()` 寫 `stateSince`/`roundStart`，之後 switch/timeout 仍用 tick 開始嘅舊 `now`，相減 wrap → StartDelay 即刻跳過、timeout 即刻觸發。修法：`handleCommands()` 之後 `now = millis();` 重新讀鐘。
-Serial 實測：`start-delay → route`，`route seg=0/3 cmd=100,100 fwd=500→3000 ms`，之後 `seg=1 cmd=100,70`；Stop 時 `forward 3021 ms, 75 cm`。
+Sim Slice 1 完成：`sim/` 以單執行緒 link 未改動的 `control.cpp`，4 個 gate 全過；H1（無目標→Attack）已在模擬重現。下一步 Slice 2：arena 75×182、bottle、QRE/ToF 模型、route A/B traces。
 
 ## Pending
-- [x] 馬達層移植 movement_test；Debug 前進測試成功。
-- [x] lease underflow 修正（tickDebug 用 millis）。
-- [x] Start underflow 修正（handleCommands 後 refresh now）；route 心跳證實。
-- [ ] 實車四向（f/b/l/r）＋ Start B＋escape step 9。
-- [ ] 決定保留／移除 serial bench keys 同診斷 log。
-- [ ] S5 commit + PR。
+- [x] Sim plan（GLM 5.3 + 單執行緒修訂）。
+- [x] Slice 1：kernel + deterministic clock，`make -C sim test` 4/4。
+- [ ] Slice 2：`sim/tools/extract_geometry.py`、arena/bottle/sensors、S1/S2 traces、S5 kinematics oracle（1 mm/0.01°）。
+- [ ] Slice 3：S7/S8/S9/S11/S12 oracles、determinism golden、`out/REPORT.md`。
+- [ ] 用 `route A/B` 與 Attack/Search 發現決定 firmware 修正（另行 review，唔喺 sim branch 改 firmware）。
 
 ## Recovery Instructions
 1. 先讀 `projectbrief.md` 的 Lessons（active-low、wiring、咔咔假說）。
