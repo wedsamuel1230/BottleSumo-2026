@@ -1,0 +1,67 @@
+# BottleSumo 2026 — headless simulator
+
+Runs the **unmodified** `firmware/bottlesumo_2026/control.cpp` on a deterministic
+clock against a 2-D world (75×182 cm boards, bottle on the joint line, four QRE
+corners, one centre ToF). The goal is to reproduce the firmware's real decisions,
+including its bugs, not to model a clean version.
+
+## Run
+
+```sh
+make -C sim            # build
+make -C sim test       # all scenarios + determinism + report + golden hashes
+./sim/build/bottlesumo-sim --scenario S1 --trace sim/out/S1.csv --metrics sim/out/S1.json
+open sim/out/REPORT.html
+```
+
+Scenarios: `S1 S2` route A/B on the real arena; `S5A S5B` open-loop kinematics;
+`S6` route ignores the ToF; `S7` real target closes to ≤350 mm before Attack;
+`S8 S9` empty ToF window still attacks; `S11` ToF failure → Hold; `S12` Escape →
+Search → Attack; `S16` 3+ edges → round end.
+
+## Architecture
+
+- One host thread. `vTaskDelayUntil` is the tick boundary: integrate the last
+  command over 5 ms, advance the virtual clock, run the 40 ms ToF pipeline.
+- `control.cpp` is compiled as-is against `sim/stubs/` (Arduino, Preferences,
+  FreeRTOS queue/task) and linked with `sim/src/{host_shim,firmware_robot,world}.cpp`.
+  `robot.cpp`, `net.cpp` and the `.ino` are not linked.
+- Epoch is 30 000 ms so `roundStart != 0`; with a 0-based clock the firmware's
+  round timeout is silently disabled.
+- One scenario per process: firmware state is process-global.
+
+## Geometry
+
+`geometry/robot_geometry.json` is produced by `make -C sim geometry` from
+`/Users/wed/Downloads/robot-bottlesumo.stl` (ASCII, sha256 pinned). Body frame:
+`+x` forward, `+y` left. Key numbers: bbox 209.03×175.00×71.97 mm, wheels
+r≈35.98 mm, track 189.03 mm, QRE at body (±76, ±87.5), ToF at body (56, 0).
+
+The CAD tessellates only two QRE modules and no casters; sensor positions and
+the bit order must be confirmed on the real robot before trusting escape
+conclusions.
+
+## Findings (evidence, not opinion)
+
+- **H1**: an invalid/no-target ToF publishes 0; `tofMm <= 350` is then true, so
+  an empty arena enters Attack 5 ms after the route ends and stays until an edge
+  or the 120 s timeout (S9). This is the odd Attack/Search behaviour.
+- **H2**: Hold is only reachable when the ToF stops publishing for >250 ms; a
+  healthy ToF keeps the state fresh with 0 (S11).
+- **H3**: every `enterSearch` restarts a 3.5 s advance, so Attack→Search never
+  resumes the spin phase.
+- **H4**: after an escape clears, Search can re-enter Attack within 5 ms when the
+  ToF reads 0 (S12).
+- **H5**: Route ignores the ToF entirely; a bottle 300 mm ahead does not
+  interrupt the route (S6).
+- **H6**: 3+ edge bits end the round, they do not escape (S16).
+- Route A from the nominal start leaves the arena at ≈7.5 s (S1); route B
+  completes at 6.3 s and ends 627 mm from the bottle (S2).
+
+## Omissions and what to measure
+
+Not modelled: tipping, wheel slip, motor current, battery sag, opponent robots,
+ToF crosstalk, tape seam reflectance. Before trusting absolute numbers, measure
+on the robot: wheel radius/track and width, the four QRE optical centres and bit
+order/polarity, ToF face/yaw/FoV and no-target behaviour, `V100`/coast, bottle
+diameter/mass/friction, arena offset and start pose.

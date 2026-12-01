@@ -1,0 +1,86 @@
+{
+  "units": "mm",
+  "source": "/Users/wed/Downloads/robot-bottlesumo.stl",
+  "sha256": "f642cb1b8c2f359e6da671a8a0c27ded207c22d1e7c4dd0ad5b4c978cae457aa",
+  "vertices": 2161482,
+  "bbox": {
+    "min": [
+      -104.5143,
+      -87.5,
+      -9.196769
+    ],
+    "max": [
+      104.5143,
+      87.5,
+      62.7682
+    ],
+    "extents": [
+      209.0286,
+      175.0,
+      71.964969
+    ]
+  },
+  "ground_z": -9.196769,
+  "forward_axis": "-y",
+  "body_frame": "body_x = -cad_y (forward), body_y = cad_x (left)",
+  "wheels": {
+    "radius_mm": 35.9825,
+    "track_mm": 189.03,
+    "centres_cad": [
+      [
+        94.514,
+        0.0,
+        26.786
+      ],
+      [
+        -94.514,
+        0.0,
+        26.786
+      ]
+    ],
+    "width_mm": 20.0,
+    "note": "width not separable from side plates in the STL; measure with calipers"
+  },
+  "qre": {
+    "body_xy": [
+      [
+        76.0,
+        87.5
+      ],
+      [
+        76.0,
+        -87.5
+      ],
+      [
+        -76.0,
+        87.5
+      ],
+      [
+        -76.0,
+        -87.5
+      ]
+    ],
+    "order": [
+      "FL",
+      "FR",
+      "RL",
+      "RR"
+    ],
+    "height_above_ground_mm": 7.5,
+    "note": "CAD tessellates only two modules; positions are parameters to verify"
+  },
+  "tof": {
+    "body_xy": [
+      56.0,
+      0.0
+    ],
+    "height_above_ground_mm": 61.7,
+    "note": "one centre head; the STL has no three-head geometry"
+  },
+  "front_face": {
+    "body_x_mm": 87.5,
+    "width_mm": 180.0
+  },
+  "tof_to_front_mm": 31.5,
+  "diagonal_mm": 272.6
+}

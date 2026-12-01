@@ -4,6 +4,7 @@
 
 #include "config.h"
 #include "robot.h"
+#include "world.h"
 
 namespace bs {
 
@@ -30,9 +31,7 @@ uint32_t robotForwardCm() {
 void robotResetForward() { sim::motor.forward_ms = 0; }
 
 void irRead(uint16_t out[4]) {
-  for (uint8_t i = 0; i < 4; ++i) {
-    out[i] = uint16_t((sim::ir_void_mask >> i) & 1u ? 3200 : 700);
-  }
+  for (uint8_t i = 0; i < 4; ++i) out[i] = sim::world.ir[i];
 }
 
 bool tofHealthy() { return true; }

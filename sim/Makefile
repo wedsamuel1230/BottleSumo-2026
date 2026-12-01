@@ -8,7 +8,7 @@ FW        = ../firmware/bottlesumo_2026
 INCLUDES  = -I$(FW) -Isrc -Istubs
 BUILD     = build
 
-OBJS = $(BUILD)/main.o $(BUILD)/host_shim.o $(BUILD)/firmware_robot.o $(BUILD)/control.o
+OBJS = $(BUILD)/main.o $(BUILD)/host_shim.o $(BUILD)/firmware_robot.o $(BUILD)/world.o $(BUILD)/control.o
 
 all: $(BUILD)/bottlesumo-sim
 
@@ -25,17 +25,42 @@ $(BUILD)/firmware_robot.o: src/firmware_robot.cpp src/sim.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $< -o $@
 
 # Firmware is not ours to make warning-free; keep its warnings visible but fatal.
+$(BUILD)/world.o: src/world.cpp src/world.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $< -o $@
+
 $(BUILD)/control.o: $(FW)/control.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -Wno-error $(INCLUDES) -c $< -o $@
 
 $(BUILD)/bottlesumo-sim: $(OBJS)
 	$(CXX) $(CXXFLAGS) $^ -o $@
 
-test: all
-	./$(BUILD)/bottlesumo-sim --tof none --check attack
-	./$(BUILD)/bottlesumo-sim --tof 300  --check attack
-	./$(BUILD)/bottlesumo-sim --tof 500  --check search
-	./$(BUILD)/bottlesumo-sim --tof none --check timeout
+STL ?= /Users/wed/Downloads/robot-bottlesumo.stl
+SCEN = S1 S2 S5A S5B S6 S7 S8 S9 S11 S12 S16
+
+scenarios: all
+	mkdir -p out
+	@set -e; for s in $(SCEN); do ./$(BUILD)/bottlesumo-sim --scenario $$s --trace out/$$s.csv --metrics out/$$s.json; done
+
+determinism: all
+	./$(BUILD)/bottlesumo-sim --scenario S6 --trace out/det1.csv >/dev/null
+	./$(BUILD)/bottlesumo-sim --scenario S6 --trace out/det2.csv >/dev/null
+	cmp out/det1.csv out/det2.csv && echo "determinism: identical"
+
+report: scenarios
+	python3 tools/render_report.py out
+
+geometry:
+	mkdir -p geometry
+	python3 tools/extract_geometry.py $(STL) > geometry/robot_geometry.json
+
+golden: scenarios
+	mkdir -p golden
+	sha256sum $(addprefix out/,$(addsuffix .csv,$(SCEN))) > golden/sha256.txt
+
+check-golden: scenarios
+	sha256sum -c golden/sha256.txt
+
+test: all scenarios determinism report check-golden
 
 clean:
 	rm -rf $(BUILD)

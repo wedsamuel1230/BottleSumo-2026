@@ -17,11 +17,20 @@ struct MotorState {
 };
 extern MotorState motor;
 
-extern uint8_t ir_void_mask; // bit i: sensor i reads the void
-extern int tof_mm;           // < 0 = no target, else valid mm
+extern int tof_mm;            // < 0 = no target, else valid mm (bottle truth)
+extern int tof_stop_after_ms; // -1 = never; stop publishing after this delay
+extern int tof_override;  // >=0: scripted ToF value (S11)
+extern int first_attack_truth;
+extern uint32_t first_attack_t;
+extern int void_after_ms;     // -1 = never; force IR void after this delay
+extern int void_until_ms;     // -1 = forever; stop forcing at this delay
+extern uint8_t void_mask;     // bits forced to void when void_after passes
 
 std::string &log();
 void logLine(const char *fmt, ...);
+
+void traceOpen(const char *path);
+void traceRow();
 
 struct SimFinished {};
 void tickBoundary(); // called from vTaskDelayUntil

@@ -233,3 +233,25 @@
 **Status:** ✅ Slice 1 complete；Slice 2（arena/geometry/sensors）未開始
 
 ---
+
+## 2026-12-02 — sim Slice 2：arena、geometry、sensors、timeplate
+
+**Objective:** 真 arena＋bottle＋QRE/ToF 模型，跑 route A/B 與 H1–H6 情境，出時間線報告。
+
+**Actions:**
+- `sim/src/world.{h,cpp}`：75×182 雙板（north offset）、bottle 圓柱、四粒 QRE（body ±76/±87.5）、ToF ray、差速運動（duty = pct*255/100、V100=250）。
+- `sim/src/main.cpp`：S1/S2/S5A/S5B/S6/S7/S8/S9/S11/S12/S16 情境＋checks。
+- `sim/tools/extract_geometry.py` → `geometry/robot_geometry.json`（STL sha256 f642cb1b…）。
+- `sim/tools/render_report.py` → `out/REPORT.html`（狀態時間線＋路徑 SVG＋結果表）。
+- `make test`：11 個情境＋determinism（S6 兩次 trace 相同）＋golden hashes＋report。
+
+**Verified:** `make -C sim test` exit 0：S1/S2/S5A/S5B/S6/S7/S8/S9/S11/S12/S16 全部 PASS；determinism identical；golden 11/11 OK；REPORT.html 已用 Chrome 截圖確認渲染。
+
+**Findings（模擬證據）:**
+- Route A 由 nominal start 喺 ~7.5 s 出界（S1）；Route B 6.3 s 完成、離 bottle 627 mm（S2）。
+- 空場照 Attack（H1，S9）；Route 無視 300 mm 內 bottle（H5，S6）；Escape→Search→Attack ≤5 ms（H4，S12）；3+ 即 RoundEnd（S16）。
+- 幾何：A 終點 (-750.0,-1070.2) vs 解析 (-750.6,-1071.3)；B (-355.3,-515.7) vs (-355.2,-517.0)。
+
+**Status:** ✅ Slice 2 complete；Slice 3（剩餘情境／goldens 已大部分完成）
+
+---
