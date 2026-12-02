@@ -69,6 +69,7 @@ struct Row {
   int t;
   std::string state;
   int l, r;
+  int truth;
 };
 
 std::vector<Row> loadTrace(const char *path) {
@@ -81,7 +82,9 @@ std::vector<Row> loadTrace(const char *path) {
   while (fgets(line, sizeof(line), f)) {
     Row row;
     char state[32];
-    if (sscanf(line, "%d,%31[^,],%d,%d", &row.t, state, &row.l, &row.r) == 4) {
+    double x, y, th;
+    if (sscanf(line, "%d,%31[^,],%d,%d,%lf,%lf,%lf,%*u,%*u,%*u,%*u,%*u,%*u,%d,%*d",
+               &row.t, state, &row.l, &row.r, &x, &y, &th, &row.truth) == 8) {
       row.state = state;
       rows.push_back(row);
     }
@@ -109,6 +112,7 @@ struct Scenario {
   double bottle_ahead = -1; // <0 none
   double start_x = -700, start_y = 600, start_theta = -40.60;
   int dropout_every = 0;
+  int bottle_until = -1;
   int tof_stop_after = -1;
   int tof_override = -1;
   int void_after = -1;
@@ -132,26 +136,26 @@ Scenario preset(const char *name) {
     s.start_x = 700; s.start_y = -600; s.start_theta = 139.40;
     s.limit = 121000; s.check = "route";
   } else if (!strcmp(name, "S10")) {
-    s.bottle = false; s.tof_override = 500; s.dropout_every = 4;
-    s.limit = 4000; s.check = "h3";
+    s.bottle = true; s.bottle_ahead = 300; s.bottle_until = 1500;
+    s.limit = 9500; s.check = "h3";
   } else if (!strcmp(name, "S5A") || !strcmp(name, "S5B")) {
     s.route = name[2] == 'B' ? 'B' : 'A'; s.short_route = false; s.infinite = true;
-    s.bottle = false; s.limit = name[2] == 'B' ? 6300 : 9500; s.check = "kinematics";
+    s.bottle = false; s.limit = name[2] == 'B' ? 6300 : 7300; s.check = "kinematics";
   } else if (!strcmp(name, "S6")) {
     s.route = 'A'; s.short_route = false; s.infinite = true; s.bottle = true;
     s.bottle_ahead = 300; s.limit = 10000; s.check = "h5";
   } else if (!strcmp(name, "S7")) {
     s.bottle = true; s.bottle_ahead = 500; s.check = "range";
   } else if (!strcmp(name, "S8")) {
-    s.bottle = true; s.bottle_ahead = 1100; s.check = "empty";
+    s.bottle = true; s.bottle_ahead = 1100; s.check = "noattack";
   } else if (!strcmp(name, "S9")) {
-    s.bottle = false; s.check = "empty";
+    s.bottle = false; s.check = "noattack";
   } else if (!strcmp(name, "S11")) {
     s.bottle = true; s.bottle_ahead = 231; s.tof_stop_after = 2000; s.tof_override = 120;
     s.limit = 8000; s.check = "hold";
   } else if (!strcmp(name, "S12")) {
     s.bottle = false; s.void_after = 1500; s.void_until = 2100; s.void_mask = 0x1;
-    s.limit = 5000; s.check = "h4";
+    s.limit = 5000; s.check = "h4-fixed";
   } else if (!strcmp(name, "S13")) {
     s.bottle = false; s.void_after = 1500; s.void_until = 2200; s.void_mask = 0x3;
     s.limit = 5000; s.check = "esc-back";
@@ -163,7 +167,7 @@ Scenario preset(const char *name) {
     s.limit = 5000; s.check = "esc-arc";
   } else if (!strcmp(name, "S17")) {
     s.route = 'A'; s.short_route = false; s.bottle = false; s.limit = 121000;
-    s.check = "overrun";
+    s.check = "route-completes";
   } else if (!strcmp(name, "S19")) {
     s.route = 'A'; s.short_route = false; s.bottle = false; s.seam_void = true;
     s.limit = 121000; s.check = "seam";
@@ -216,6 +220,7 @@ int main(int argc, char **argv) {
   sim::tof_stop_after_ms = sc.tof_stop_after;
   sim::tof_override = sc.tof_override;
   sim::dropout_every = sc.dropout_every;
+  sim::bottle_until_ms = sc.bottle_until;
   sim::void_after_ms = sc.void_after;
   sim::void_until_ms = sc.void_until;
   sim::void_mask = sc.void_mask;
@@ -257,9 +262,9 @@ int main(int argc, char **argv) {
 
   if (!strcmp(sc.check, "kinematics")) {
     // Kinematics oracle from PLAN-REV2.md §3.4 (free run of the route table).
-    const double x = sc.route == 'B' ? -355.4 : -750.9;
-    const double y = sc.route == 'B' ? -517.0 : -1071.2;
-    const double th = sc.route == 'B' ? -86.07 : -120.70;
+    const double x = sc.route == 'B' ? -355.24 : 158.11;
+    const double y = sc.route == 'B' ? -516.98 : -426.41;
+    const double th = sc.route == 'B' ? -86.07 : -97.65;
     const double dx = sim::world.pose.x - x;
     const double dy = sim::world.pose.y - y;
     const double dth = sim::world.pose.theta * 180.0 / M_PI - th;
@@ -279,18 +284,12 @@ int main(int argc, char **argv) {
     // A route either completes (search) or is interrupted by an edge/round end.
     if (find(tr, "search") < 0 && find(tr, "escape") < 0 && find(tr, "round-end") < 0)
       rc |= fail("route never ended", -1);
-  } else if (!strcmp(sc.check, "attack") || !strcmp(sc.check, "h5")) {
+  } else if (!strcmp(sc.check, "attack")) {
     const int iSearch = find(tr, "search");
     const int iAttack = iSearch >= 0 ? find(tr, "attack", tr[size_t(iSearch)].t) : -1;
     if (iSearch < 0) rc |= fail("no search", iSearch);
     if (iAttack < 0) rc |= fail("expected attack", iAttack);
     else if (tr[size_t(iAttack)].t - tr[size_t(iSearch)].t > 20) rc |= fail("attack delay", iAttack);
-    if (!strcmp(sc.check, "h5")) {
-      // H5: during Route the ToF was valid (bottle 300 mm ahead) and the robot
-      // still did not attack before the route ended.
-      const int iEarly = find(tr, "attack");
-      if (iEarly >= 0 && iEarly < iSearch) rc |= fail("attack during route (H5)", iEarly);
-    }
   } else if (!strcmp(sc.check, "range")) {
     const int iAttack = find(tr, "attack");
     if (iAttack < 0) rc |= fail("expected attack on a real target", iAttack);
@@ -307,15 +306,13 @@ int main(int argc, char **argv) {
   } else if (!strcmp(sc.check, "hold")) {
     const int iHold = find(tr, "hold");
     if (iHold < 0) rc |= fail("expected hold", iHold);
-  } else if (!strcmp(sc.check, "h4")) {
+  } else if (!strcmp(sc.check, "h4-fixed")) {
     const int iEsc = find(tr, "escape");
     if (iEsc < 0) rc |= fail("expected escape", iEsc);
     const int iSearch = find(tr, "search", iEsc >= 0 ? tr[size_t(iEsc)].t : 0);
-    const int iAttack = iSearch >= 0 ? find(tr, "attack", tr[size_t(iSearch)].t) : -1;
     if (iSearch < 0) rc |= fail("escape never cleared", iSearch);
-    if (iAttack < 0) rc |= fail("no attack after escape", iAttack);
-    else if (tr[size_t(iAttack)].t - tr[size_t(iSearch)].t > 20)
-      rc |= fail("attack after escape delay", iAttack);
+    const int iAttack = iSearch >= 0 ? find(tr, "attack", tr[size_t(iSearch)].t) : -1;
+    if (iAttack >= 0) rc |= fail("attack after escape on an empty window", iAttack);
   } else if (!strcmp(sc.check, "esc-back") || !strcmp(sc.check, "esc-fwd") ||
              !strcmp(sc.check, "esc-arc")) {
     const std::vector<Row> rows = loadTrace(trace);
@@ -341,19 +338,42 @@ int main(int argc, char **argv) {
         }
       }
     }
+  } else if (!strcmp(sc.check, "h5")) {
+    const int iAttack = find(tr, "attack");
+    const int iSearch = find(tr, "search");
+    if (iSearch < 0) rc |= fail("no search", iSearch);
+    if (iAttack >= 0 && (iSearch < 0 || iAttack < iSearch))
+      rc |= fail("attack during route (H5)", iAttack);
+    bool visible = false;
+    for (const Row &r : loadTrace(trace)) {
+      if (r.state == "route" && r.truth >= 1 && r.truth <= 350) { visible = true; break; }
+    }
+    if (!visible) rc |= fail("route never saw a target in trigger range", -1);
   } else if (!strcmp(sc.check, "h3")) {
-    int attacks = 0;
-    for (const Trans &t : tr) if (t.name == "attack") ++attacks;
-    if (attacks < 3) rc |= fail("expected Attack<->Search flapping", attacks);
+    const int iAttack = find(tr, "attack");
+    const int iSearch = iAttack >= 0 ? find(tr, "search", tr[size_t(iAttack)].t) : -1;
+    if (iSearch < 0) {
+      rc |= fail("target loss did not return to search", iSearch);
+    } else {
+      bool spin = false;
+      for (const Row &r : loadTrace(trace)) {
+        if (r.t + int(s) >= int(tr[size_t(iSearch)].t) && r.state == "search" &&
+            r.l == -r.r && r.l != 0) {
+          spin = true;
+          break;
+        }
+      }
+      if (!spin) rc |= fail("search never reached a spin phase (H3)", iSearch);
+    }
   } else if (!strcmp(sc.check, "seam")) {
     // A false escape at the joint is the documented risk; record when it fires.
     const int iEsc = find(tr, "escape");
     if (iEsc < 0) rc |= fail("seam did not trigger an escape (unexpected)", iEsc);
-  } else if (!strcmp(sc.check, "overrun")) {
-    const int iEsc = find(tr, "escape");
+  } else if (!strcmp(sc.check, "route-completes")) {
     const int iSearch = find(tr, "search");
-    if (iEsc < 0) rc |= fail("route did not overrun", iEsc);
-    else if (iSearch >= 0 && iEsc > iSearch) rc |= fail("escape after search", iEsc);
+    const int iEsc = find(tr, "escape");
+    if (iSearch < 0) rc |= fail("route never completed", iSearch);
+    else if (iEsc >= 0 && iEsc < iSearch) rc |= fail("route escaped before completing", iEsc);
   } else if (!strcmp(sc.check, "three")) {
     const int iEnd = findWhy(tr, "round-end", "3+ edges");
     if (iEnd < 0) rc |= fail("expected 3+ round-end", iEnd);

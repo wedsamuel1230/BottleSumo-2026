@@ -259,9 +259,20 @@ bool tofService(uint32_t now, uint16_t &mm) {
   }
   tofBusy = false;
   const bool valid = status == 11 && value >= TOF_MIN_MM && value <= TOF_MAX_MM;
-  tofHits = valid ? uint8_t(min<int>(TOF_CONFIRM, tofHits + 1)) : 0;
-  tofLast = tofHits >= TOF_CONFIRM ? value : 0;
-  mm = tofLast;
+  if (!valid) {
+    // No range to offer: keep the control layer's last valid sample (and let
+    // it go stale) instead of publishing 0, which reads as "target at 0 mm".
+    tofHits = 0;
+    tofLast = 0;
+    return false;
+  }
+  tofHits = uint8_t(min<int>(TOF_CONFIRM, tofHits + 1));
+  if (tofHits < TOF_CONFIRM) {
+    tofLast = 0;
+    return false;
+  }
+  tofLast = value;
+  mm = value;
   return true;
 }
 

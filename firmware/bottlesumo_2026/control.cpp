@@ -128,6 +128,9 @@ bool matchState() {
 
 bool freshToF(uint32_t now) { return m.tofAt && now - m.tofAt <= TOF_STALE_MS; }
 
+// A published range is only a target when it sits inside the sensor window.
+bool inTofWindow(uint16_t mm) { return mm >= TOF_MIN_MM && mm <= TOF_MAX_MM; }
+
 // ---------------------------------------------------------------------------
 // Storage
 // ---------------------------------------------------------------------------
@@ -232,8 +235,14 @@ void enterRoute() {
 }
 
 void enterSearch(const char *why) {
-  m.advancing = true;
-  m.phaseSince = millis();
+  // Returning from Attack must not restart the 3.5 s advance: that made a
+  // target-lost flap drive the robot forward forever and never spin.
+  if (m.state != State::Attack) {
+    m.advancing = true;
+    m.phaseSince = millis();
+  } else if (m.phaseSince == 0) {
+    m.phaseSince = millis();
+  }
   change(State::Search, why);
 }
 
@@ -309,7 +318,7 @@ void tickEscape(uint32_t now) {
 }
 
 void tickSearch(uint32_t now) {
-  if (freshToF(now) && m.tofMm <= TOF_TRIGGER_MM) {
+  if (freshToF(now) && inTofWindow(m.tofMm) && m.tofMm <= TOF_TRIGGER_MM) {
     enterAttack();
     return;
   }
@@ -334,7 +343,7 @@ void tickSearch(uint32_t now) {
 }
 
 void tickAttack(uint32_t now) {
-  const bool fresh = freshToF(now);
+  const bool fresh = freshToF(now) && inTofWindow(m.tofMm);
   if (fresh && m.tofMm > TOF_RELEASE_MM) {
     enterSearch("target far");
     return;
@@ -369,18 +378,15 @@ void tickRoute(uint32_t now) {
     if (m.segment >= count) enterSearch("route done");
     return;
   }
-  // The first leg is the opening charge: always 100/100 straight. Its
-  // duration still comes from the table; later legs use their own left/right.
-  const int8_t left = m.segment == 0 ? 100 : s.left;
-  const int8_t right = m.segment == 0 ? 100 : s.right;
-  motorCommand(left, right, now);
+  // Every leg uses the table verbatim, including the opening charge.
+  motorCommand(s.left, s.right, now);
 
   // Bench trace: proves this state is ticking and what it commands.
   static uint32_t lastLog = 0;
   if (now - lastLog >= 500) {
     lastLog = now;
-    Serial.printf("route seg=%u/%u cmd=%d,%d fwd=%lu ms\n", m.segment, count, left,
-                  right, (unsigned long)robotForwardMs());
+    Serial.printf("route seg=%u/%u cmd=%d,%d fwd=%lu ms\n", m.segment, count, s.left,
+                  s.right, (unsigned long)robotForwardMs());
   }
 }
 

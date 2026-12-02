@@ -39,7 +39,7 @@ during a full round before trusting the headroom.
 | `Idle` | motors off; waits for a button or the web | start command |
 | `Debug` | web remote drive, 500 ms dead-man | `/api/debug?on=0`, button, stop |
 | `StartDelay` | motors off, 1 000 ms hands-off | timer |
-| `Route` | runtime per-division segment table; the first leg is always a 100/100 straight charge | table end, edge |
+| `Route` | runtime per-division segment table; every leg runs its own left/right exactly as configured | table end, edge |
 | `Search` | advance 3 500 ms ↔ spin 2 500 ms | ToF ≤ 350 mm, edge |
 | `Attack` | forward while ToF ≤ 400 mm | target lost/far, edge |
 | `Escape` | a single row of sensors moves straight first: front row (FL, FR, FL+FR) backs at `EDGE_BACKWARD`, rear row (RL, RR, RL+RR) drives at `EDGE_FORWARD`, both for `ESCAPE_STRAIGHT_MS`; a bit on the opposite row aborts that move; then pivots away at `ESCAPE_ROTATE_PWM`; side pairs (FL+RL, FR+RR) back and arc away at `EDGE_ARC_FAST/EDGE_ARC_SLOW`; diagonals use the table; 3+ sensors stop | clear for `max(ESCAPE_CLEAR_MS, ESCAPE_ROTATE_MS)`, or the 2-minute round limit |
@@ -60,8 +60,8 @@ bench page: one `left,right,ms` line per segment. **Save** writes NVS and the
 next start uses it; **Default A/B** restores the array from `config.h`. The
 route persists in NVS (`bottlesumo/route`, magic `BSR1`), so `ROUTE_A` /
 `ROUTE_B` are defaults, not the live table. Edits are accepted only in `Idle`,
-`Debug` or `RoundEnd`. The **first leg always runs 100/100 straight**; its
-duration comes from the table, and later legs use their own left/right.
+`Debug` or `RoundEnd`. Every leg uses its own left/right, including the first;
+the default A table is `95,100,3000`, `100,70,3000`, `100,100,300`.
 
 The page's **前進** row accumulates the 100 %-equivalent time the robot is
 commanded forward (both wheels > 0) and estimates centimetres with
@@ -203,7 +203,7 @@ prove direction, angle or escape direction.
 | 3 | Wheels off the ground | Debug, hold 前 / 後 | both wheels turn the commanded way at full speed, stop on release |
 | 4 | Wheels off the ground | hold 左轉 / 右轉 | robot yaws left / right, not translate |
 | 5 | Wheels off the ground | leave a drive command unsent | motors stop within 500 ms |
-| 6 | Table, clear route | Start A | first leg is 100/100 straight, then the configured legs, then `search`; `前進` accumulates |
+| 6 | Table, clear route | Start A | first leg `95,100` for 3 s, then the configured legs, then `search`; `前進` accumulates |
 | 7 | Table, bottle at 30–40 cm | Start A, let it search | `attack` at ≤350 mm, push forward |
 | 8 | Bottle removed during attack | Start A | `hold` for 3.5 s, then `search` |
 | 9 | One sensor over the edge | Debug off, start | `escape` reacts within 20–25 ms; a front-only bit (FL, FR or both) backs ~700 ms then pivots away; a rear-only bit (RL, RR or both) drives forward ~700 ms then pivots; FL+RL or FR+RR backs and arcs away; 40 ms clear, then `search` forward |

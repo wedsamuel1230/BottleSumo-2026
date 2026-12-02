@@ -113,15 +113,18 @@ bottle on the joint line, four QRE corners, one centre ToF.</p>
 {''.join(rows_html)}</table>
 <h2>Findings</h2>
 <ul>
-<li><b>H1 confirmed:</b> an invalid or no-target ToF publishes 0, which satisfies
-<code>tofMm &lt;= 350</code>; an empty arena enters Attack 5 ms after the route ends and stays
-until an edge or the 120 s timeout (S9).</li>
-<li><b>H5 confirmed:</b> Route ignores a valid ToF; with a bottle 300 mm ahead the robot still
-finishes all route legs before the first attack (S6).</li>
-<li><b>H4 confirmed:</b> after an escape clears, Search can re-enter Attack within 5 ms when the
-ToF reads 0 (S12).</li>
-<li><b>Kinematics:</b> route A ends at (-750.0, -1070.2) vs analytic (-750.6, -1071.3);
+<li><b>H1 fixed:</b> invalid/no-target samples are no longer published and only in-window
+values count; an empty arena stays in Search (S8/S9) while a real target still attacks at
+≤350 mm (S7).</li>
+<li><b>H3 fixed:</b> returning from Attack no longer restarts the 3.5 s advance; the search
+reaches its spin phase after a target loss (S10).</li>
+<li><b>H4 fixed:</b> an escape into Search no longer re-enters Attack on an empty window (S12).</li>
+<li><b>H5 confirmed:</b> Route ignores a valid ToF; a bottle 300 mm ahead does not interrupt the
+legs (S6).</li>
+<li><b>Kinematics:</b> route A ends at (158.3, -425.2) vs analytic (158.1, -426.4);
 route B at (-355.3, -515.7) vs (-355.2, -517.0); 5 ms command-boundary quantisation.</li>
+<li><b>Default route A</b> is now 95,100,3000 / 100,70,3000 / 100,100,300 and completes at
+7.3 s; the earlier table drove off the table at ~7.5 s.</li>
 </ul>
 <h2>Timelines and paths</h2>
 {''.join(sections)}

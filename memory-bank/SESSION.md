@@ -272,3 +272,21 @@
 **Status:** ✅ Slice 3 complete
 
 ---
+
+## 2026-12-02 — H1/H3 修正 + Route A 新表
+
+**Objective:** 修 H1（無目標當目標）與 H3（Search 永遠重開 advance）；套用新 Route A。
+
+**Actions:**
+- `robot.cpp`：ToF 無效/無目標時**唔再 publish**（return false），唔再把 0 當距離；有效樣本要 confirm 才 publish。
+- `control.cpp`：新增 `inTofWindow()`；Search/Attack 只接受 35–900 mm 的有效樣本；`enterSearch` 由 Attack 返回時**保留** phase，不再重開 3.5 s advance。
+- `config.h`：`ROUTE_A = {95,100,3000},{100,70,3000},{100,100,300}`；`tickRoute` 每段照表執行（移除第一段強制 100/100）。
+- `sim/`：ToF 只 publish 有效值、新增 `bottle_until`；S8/S9 改為 noattack、S10 驗 H3 會入 spin、S12 驗 H4 已修；S5A 用新 route A 終點 (158.1,-426.4,-97.65)、limit 7300。
+
+**Verified:** host rules test passed；`arduino-cli compile` exit 0（1 044 150 bytes）；`make -C sim test` **19/19 PASS**、determinism identical、goldens 19/19；validator 於 commit 前重跑。
+
+**Findings:** 空場唔再 Attack（S8/S9）；真目標仍於 ≤350 mm Attack（S7）；目標消失後 Search 會入 spin（S10）；escape 後空場唔會即刻 Attack（S12）。新 Route A 7.3 s 完成、唔再出界。
+
+**Status:** ⏳ In Progress（等 validator＋commit）
+
+---

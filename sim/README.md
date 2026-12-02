@@ -45,15 +45,15 @@ conclusions.
 
 ## Findings (evidence, not opinion)
 
-- **H1**: an invalid/no-target ToF publishes 0; `tofMm <= 350` is then true, so
-  an empty arena enters Attack 5 ms after the route ends and stays until an edge
-  or the 120 s timeout (S9). This is the odd Attack/Search behaviour.
-- **H2**: Hold is only reachable when the ToF stops publishing for >250 ms; a
-  healthy ToF keeps the state fresh with 0 (S11).
-- **H3**: every `enterSearch` restarts a 3.5 s advance, so Attack→Search never
-  resumes the spin phase.
-- **H4**: after an escape clears, Search can re-enter Attack within 5 ms when the
-  ToF reads 0 (S12).
+- **H1 (fixed)**: the firmware no longer publishes invalid/no-target samples, and
+  Search/Attack require a value inside the ToF window. An empty arena stays in
+  Search, and a real target still triggers Attack at ≤350 mm (S8/S9 vs S7).
+- **H2**: Hold is reachable once the valid stream stops for >250 ms; a close
+  last target enters Hold (S7/S11).
+- **H3 (fixed)**: `enterSearch` no longer restarts the advance when returning
+  from Attack; after a target loss the search reaches its spin phase (S10).
+- **H4 (fixed)**: an escape into Search no longer re-enters Attack on an empty
+  window (S12).
 - **H5**: Route ignores the ToF entirely; a bottle 300 mm ahead does not
   interrupt the route (S6).
 - **H6**: 3+ edge bits end the round, they do not escape (S16).
@@ -66,8 +66,9 @@ conclusions.
 - **Seam risk**: with the joint tape reading as void, route A fires a false
   escape at ≈4.0 s while crossing the seam (S19) — tape reflectance must be
   measured before trusting mid-field edge events.
-- Route A from the nominal start leaves the arena at ≈7.5 s (S1); route B
-  completes at 6.3 s and ends 627 mm from the bottle (S2).
+- The default route A (`95,100,3000`, `100,70,3000`, `100,100,300`) completes at
+  7.3 s and ends near (158, −426) heading −97.7°; route B completes at 6.3 s and
+  ends 627 mm from the bottle. The earlier A table drove off the table at ≈7.5 s.
 
 ## Omissions and what to measure
 

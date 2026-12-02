@@ -24,6 +24,7 @@ MotorState motor;
 int tof_mm = -1;
 int tof_stop_after_ms = -1;
 int tof_override = -1;
+int bottle_until_ms = -1;
 int dropout_every = 0;
 int first_attack_truth = 0;
 static int tof_publishes = 0;
@@ -102,13 +103,14 @@ void tickBoundary() {
     if (!stopped) {
       ++tof_publishes;
       const bool dropped = dropout_every > 0 && tof_publishes % dropout_every == 0;
-      const int mm = dropped ? -1 : (tof_override >= 0 ? tof_override : world.tof_truth_mm);
-      if (mm < 0) {
-        tof_hits = 0;
-        bs::controlTofSample(0, clock_ms);
+      int mm = dropped ? -1 : (tof_override >= 0 ? tof_override : world.tof_truth_mm);
+      if (bottle_until_ms >= 0 && elapsed >= bottle_until_ms) mm = -1;
+      if (mm >= bs::TOF_MIN_MM && mm <= bs::TOF_MAX_MM) {
+        if (tof_hits < bs::TOF_CONFIRM) ++tof_hits;
+        if (tof_hits >= bs::TOF_CONFIRM) bs::controlTofSample(uint16_t(mm), clock_ms);
       } else {
-        if (tof_hits < 2) ++tof_hits;
-        bs::controlTofSample(tof_hits >= 2 ? uint16_t(mm) : 0, clock_ms);
+        // No range: publish nothing; the last valid sample ages out.
+        tof_hits = 0;
       }
     }
   }
