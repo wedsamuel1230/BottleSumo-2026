@@ -287,6 +287,6 @@
 
 **Findings:** 空場唔再 Attack（S8/S9）；真目標仍於 ≤350 mm Attack（S7）；目標消失後 Search 會入 spin（S10）；escape 後空場唔會即刻 Attack（S12）。新 Route A 7.3 s 完成、唔再出界。
 
-**Status:** ⏳ In Progress（等 validator＋commit）
+**Status:** ✅ 完成；commit `625f5ad`，已 push `codex/fix-tof-search`。validator exit 0（6 SUCCESS）。
 
 ---
