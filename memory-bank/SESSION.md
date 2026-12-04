@@ -290,3 +290,26 @@
 **Status:** ✅ 完成；commit `625f5ad`，已 push `codex/fix-tof-search`。validator exit 0（6 SUCCESS）。
 
 ---
+
+## 2026-12-04 — runtime tuning、單向 escape、路段編輯與設定匯出／載入
+
+**Objective:** 16 個 match/ToF 常數上網頁；escape 固定同一方向；Route 可加減段；整份 config 可匯出／載入。
+
+**Actions:**
+- `config.h`：`Tuning` / `TuningRecord`（magic `BST2`）；`control.cpp` 全程讀 `m.tuning`，NVS key `tune`；`robot.cpp` 的 ToF 窗與確認次數改讀 `controlTuning()`。
+- `net.cpp`：`GET/POST /api/tuning`，16 欄全必填、逐欄範圍與 ToF 窗順序（`min ≤ trigger ≤ release ≤ max`）檢查。
+- `rules.h`：`ESCAPE_ROTATE_SIDE=1`，移除 `pivotDirection` 與 `escapeTurn` latch；清除後續轉同向。
+- `web_page.h`：參數卡（16 input、儲存／重讀、動態 ToF 圖例）、新增／移除路段（1–8 段，新增 `100/100/500`）、匯出 `bottlesumo-config.json`（tuning + routeA/B）、載入驗證後套用。
+- `sim/Makefile`：加 header 依賴（曾因 stale `.o` 令 `Snapshot` 尺寸不符、`__stack_chk_fail` abort）。
+
+**Verified:** host rules test passed；`arduino-cli compile` 1 085 794 B；`./scripts/validate-firmware.sh` exit 0（6 SUCCESS；首跑 exit 1 未能重現，重跑綠）；mock 頁面：16 列、加 2 段→存 4、移除→3、上限 8／按鈕停用、export blob 16 keys + routeA/B、import 套用 tuning/routeA/routeB、壞 JSON 與錯 kind 被拒。sim 17/19：S8 係單向 pivot 改路徑（attack 時 truth 66 mm），S12 pre-existing（轉向決策與改前相同）。
+
+**Decisions:**
+- [DEC]「新增 route」實作為新增路段（Route A 1–8 段），未加入 Division B 編輯器。
+
+**Lessons:**
+- [P0][LESSON] 改 firmware header 後 sim 舊 object 會 stack-canary abort；Makefile 必須追 header。
+
+**Status:** ✅ 完成；commit `7b755b6`、`ad3d8d1`，push `codex/tuning-panel`。
+
+---
