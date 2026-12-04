@@ -281,15 +281,16 @@ kbd{font:11px var(--mono);border:1px solid var(--line2);border-bottom-width:2px;
       <section class="card" aria-labelledby="routeh">
         <h2 id="routeh">Route A <span class="tag" id="routecount">唯一路線</span><span class="chip warn" id="dirty" hidden>未儲存</span><span class="rule"></span></h2>
 
-        <div class="legcards" id="routelist" aria-label="Route A 四段"></div>
+        <div class="legcards" id="routelist" aria-label="Route A 路段"></div>
 
         <div class="routefoot">
+          <button class="btn sm" id="addLeg">＋ 新增路段</button>
           <button class="btn sm primary" id="saveRoute" disabled>儲存 Route A</button>
           <button class="btn sm ghost" id="resetRoute" disabled>還原預設</button>
           <span class="toast" id="toast" role="status"></span>
           <span class="tag" id="routehint">只可在待機 / Debug / 結束後儲存</span>
         </div>
-        <p class="hint">每段撳一下展開；時間每次 ±0.1 s。試行會入 Debug 並以該段數值開車，輪子要離地。</p>
+        <p class="hint">每段撳一下展開；時間每次 ±0.1 s。最多 8 段，可新增或移除；試行會入 Debug 並以該段數值開車，輪子要離地。</p>
       </section>
 
     </div>
@@ -375,8 +376,11 @@ kbd{font:11px var(--mono);border:1px solid var(--line2);border-bottom-width:2px;
       <div class="routefoot">
         <button class="btn sm primary" id="saveTune" disabled>儲存參數</button>
         <button class="btn sm ghost" id="reloadTune">重新讀取</button>
+        <button class="btn sm ghost" id="exportCfg">匯出設定</button>
+        <button class="btn sm ghost" id="importCfg">載入設定</button>
+        <input type="file" id="cfgFile" accept="application/json,.json" hidden>
       </div>
-      <p class="hint">逃脫旋轉一律順時針。儲存後即時生效並寫入 NVS；首次未儲存時顯示開機預設。</p>
+      <p class="hint">逃脫旋轉一律順時針。儲存後即時生效並寫入 NVS；首次未儲存時顯示開機預設。匯出／載入包含全部參數與 Route A/B。</p>
     </section>
     <section class="card">
       <h2>Threshold <span class="rule"></span><span class="tag">紅 = 出界</span></h2>
@@ -412,6 +416,7 @@ const $=id=>document.getElementById(id);
 const CH=['FL','FR','RL','RR'];
 const STATE={init:'Init',idle:'待機',debug:'Debug','start-delay':'起跑',route:'Route',search:'Search',attack:'Attack',escape:'Escape',hold:'Hold','round-end':'結束'};
 const ROUND_MS=120000;
+const LEG_MAX=8;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 let S=null, ROUTE=[], DEBUG=false, OFFLINE=false;
 let pendingTest=-1, timed=null, hold=null, hbTimer=null, hbPos=0, pollBusy=false;
@@ -626,11 +631,13 @@ function renderRoute(){
           </div>
         </div>
         <div class="leghint"><span>每撳一下 ±0.1 s</span><span>0.1–10.0 s</span><span>≈ ${Math.round(s.ms*0.025)} cm</span>
-          <button class="btn sm" type="button" data-test="${i}">試行此段</button></div>
+          <button class="btn sm" type="button" data-test="${i}">試行此段</button>
+          <button class="btn sm ghost" type="button" data-remove="${i}"${ROUTE.length<=1?' disabled':''}>移除</button></div>
       </div>
     </div>`;
   }).join('');
-  $('routecount').textContent='唯一路線 · '+ROUTE.length+' 段';
+  $('routecount').textContent='唯一路線 · '+ROUTE.length+'/'+LEG_MAX+' 段';
+  $('addLeg').disabled=ROUTE.length>=LEG_MAX;
   $('routetext').textContent=ROUTE.map(s=>s.l+'/'+s.r+'/'+fmtT(s.ms)).join(' · ');
   $('legtestval').textContent=ROUTE[0].l+' / '+ROUTE[0].r+' · '+fmtT(ROUTE[0].ms)+' s';
   renderRouteState();
@@ -649,6 +656,8 @@ $('routelist').addEventListener('click',e=>{
   if(step){stepTime(+step.dataset.step,+step.dataset.dir);return}
   const test=e.target.closest('[data-test]');
   if(test)requestTest(+test.dataset.test);
+  const rem=e.target.closest('[data-remove]');
+  if(rem){removeLeg(+rem.dataset.remove);return}
 });
 $('routelist').addEventListener('change',e=>{
   const inp=e.target.closest('.dutyin');
@@ -659,11 +668,39 @@ $('routelist').addEventListener('change',e=>{
   ROUTE[i][k]=clamp(v,-100,100);
   renderRoute();
 });
+function routeQuery(div,list){
+  const q=new URLSearchParams({div,count:list.length});
+  list.forEach((s,i)=>{q.set('l'+i,s.l);q.set('r'+i,s.r);q.set('ms'+i,s.ms)});
+  return q;
+}
+function validLegs(list){
+  return Array.isArray(list)&&list.length>=1&&list.length<=LEG_MAX&&
+    list.every(s=>s&&[s.l,s.r,s.ms].every(Number.isInteger)&&
+      s.l>=-100&&s.l<=100&&s.r>=-100&&s.r<=100&&s.ms>=10&&s.ms<=10000);
+}
+async function postRoute(div,list){
+  if(!validLegs(list)){toast('Route '+div+'：1–'+LEG_MAX+' 段，數值超出範圍',false);return false}
+  return post('/api/route?'+routeQuery(div,list));
+}
+function addLeg(){
+  if(ROUTE.length>=LEG_MAX){toast('最多 '+LEG_MAX+' 段',false);return}
+  ROUTE.push({l:100,r:100,ms:500});
+  openLeg=ROUTE.length-1;
+  renderRoute();
+  toast('已新增路段，記得儲存');
+}
+function removeLeg(i){
+  if(i<0||i>=ROUTE.length)return;
+  if(ROUTE.length<=1){toast('最少要留一段',false);return}
+  ROUTE.splice(i,1);
+  openLeg=-1;
+  renderRoute();
+  toast('已移除路段，記得儲存');
+}
+$('addLeg').onclick=addLeg;
 $('saveRoute').onclick=async()=>{
   if(!ROUTE.length)return;
-  const q=new URLSearchParams({div:'A',count:ROUTE.length});
-  ROUTE.forEach((s,i)=>{q.set('l'+i,s.l);q.set('r'+i,s.r);q.set('ms'+i,s.ms)});
-  if(await post('/api/route?'+q)){toast('已儲存 Route A');await sleep(250);await loadRoute();poll()}
+  if(await postRoute('A',ROUTE)){toast('已儲存 Route A');await sleep(250);await loadRoute();poll()}
 };
 $('resetRoute').onclick=async()=>{
   if(!confirm('還原 Route A 預設？'))return;
@@ -817,24 +854,75 @@ async function loadTune(){
     TUNE=await r.json(); renderTune();
   }catch(e){toast('讀取參數失敗',false)}
 }
-$('saveTune').onclick=async()=>{
-  if(!TUNE)return;
+function tuningQuery(src,fromInputs){
   const q=new URLSearchParams();
   for(const [k,label,min,max] of TUNE_FIELDS){
-    const v=Math.round(Number($('tu'+k).value));
-    if(!Number.isFinite(v)||v<min||v>max){toast(label+'：'+min+'–'+max,false);return}
+    const v=Math.round(Number(fromInputs?$('tu'+k).value:src[k]));
+    if(!Number.isFinite(v)||v<min||v>max){toast(label+'：'+min+'–'+max,false);return null}
     q.set(k,v);
   }
   const g=k=>Number(q.get(k));
   if(!(g('tofMinMm')<g('tofMaxMm')&&g('tofTriggerMm')>=g('tofMinMm')&&
        g('tofTriggerMm')<=g('tofReleaseMm')&&g('tofReleaseMm')<=g('tofMaxMm'))){
-    toast('ToF 窗要：下限 ≤ 觸發 ≤ 放開 ≤ 上限',false);return;
+    toast('ToF 窗要：下限 ≤ 觸發 ≤ 放開 ≤ 上限',false);return null;
   }
+  return q;
+}
+$('saveTune').onclick=async()=>{
+  if(!TUNE)return;
+  const q=tuningQuery(null,true);
+  if(!q)return;
   if(await post('/api/tuning?'+q)){
     toast('參數已儲存'); await sleep(250); await loadTune();
   }
 };
 $('reloadTune').onclick=()=>loadTune();
+
+/* ---------- config export / import ---------- */
+async function exportConfig(){
+  try{
+    const [tr,rr]=await Promise.all([
+      fetch('/api/tuning',{cache:'no-store'}),
+      fetch('/api/route',{cache:'no-store'})
+    ]);
+    if(!tr.ok||!rr.ok)throw new Error('fetch');
+    const routes=await rr.json();
+    const cfg={
+      kind:'bottlesumo-config',version:1,
+      savedAt:new Date().toISOString(),
+      tuning:await tr.json(),
+      routeA:routes.A||[],
+      routeB:routes.B||[]
+    };
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(new Blob([JSON.stringify(cfg,null,2)],{type:'application/json'}));
+    a.download='bottlesumo-config.json';
+    document.body.appendChild(a); a.click();
+    setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},0);
+    toast('已匯出設定');
+  }catch(e){toast('匯出失敗',false)}
+}
+async function applyConfig(file){
+  let cfg;
+  try{ cfg=JSON.parse(await file.text()) }catch(e){toast('JSON 格式錯誤',false);return}
+  if(!cfg||cfg.kind!=='bottlesumo-config'||cfg.version!==1||!cfg.tuning){
+    toast('不是 BottleSumo 設定檔',false); return;
+  }
+  const q=tuningQuery(cfg.tuning,false);
+  if(!q)return;
+  if(!await post('/api/tuning?'+q))return;
+  await sleep(250);
+  if(cfg.routeA&&!await postRoute('A',cfg.routeA))return;
+  if(cfg.routeB&&!await postRoute('B',cfg.routeB))toast('Route B 未套用',false);
+  await loadTune(); await loadRoute(); poll();
+  toast('設定已載入');
+}
+$('exportCfg').onclick=exportConfig;
+$('importCfg').onclick=()=>$('cfgFile').click();
+$('cfgFile').onchange=async e=>{
+  const f=e.target.files[0]; e.target.value='';
+  if(f)await applyConfig(f);
+};
 
 /* ---------- OTA ---------- */
 $('ota').addEventListener('submit',async e=>{

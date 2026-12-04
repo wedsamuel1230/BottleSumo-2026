@@ -56,12 +56,16 @@ single row still sees the edge, and after the bits clear keeps the pivot for
 2-minute limit still ends the round.
 
 `Route` is a per-division segment table with up to 8 segments. The bench page
-shows Route A only. Tap a leg to expand it; all four legs are tunable there
+shows Route A only. Tap a leg to expand it; any 1–8 legs are tunable there
 (left/right percent and a large time stepper at 0.1 s per click), and only one
-leg is open at a time. **Save** writes NVS and the next start uses it;
+leg is open at a time. **新增路段** appends `100,100,500`; **移除** deletes that
+leg (down to one). **Save** writes NVS and the next start uses it;
 **還原預設** restores the array from `config.h`. An unsaved tune shows
 **未儲存** and blocks Start, so the page never claims a route the robot is not
-running. The route
+running. **匯出設定** downloads `bottlesumo-config.json` with `kind`,
+`version`, `savedAt`, `tuning`, `routeA` and `routeB`; **載入設定** validates
+and applies such a file (parameters immediately, routes in an editable state).
+The route
 persists in NVS (`bottlesumo/route`, magic `BSR2`; BSR1 held the old 3-leg A and
 is ignored), so `ROUTE_A` / `ROUTE_B` are defaults, not the live table. Edits are
 accepted only in `Idle`, `Debug` or `RoundEnd`. Every leg uses its own
