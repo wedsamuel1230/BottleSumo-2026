@@ -18,7 +18,7 @@ constexpr uint8_t PIN_DIR[2] = {11, 14};
 constexpr bool PWM_ACTIVE_LOW[2] = {true, true};
 // Gearboxes are mounted mirrored: a straight command needs opposite DIR
 // levels. Flip an entry only after watching that wheel run the other way.
-constexpr bool FORWARD_LEVEL[2] = {true, false};
+constexpr bool FORWARD_LEVEL[2] = {false, true};
 
 // QRE1113 edge sensors, ADC1. Index order is fixed by the state machine:
 // 0 = front-left (GP4), 1 = front-right (GP1),
@@ -76,8 +76,9 @@ struct RouteConfig {
 // {100, 0, 500},
 // {100, 100, 3500},
 constexpr Segment ROUTE_A[] = {
-    {95, 100, 3000},
-    {100, 70, 3000},
+    {98, 100, 200},
+    {100, 100, 3000},
+    {70, 100, 3000},
     {100, 100, 300},
 };
 constexpr Segment ROUTE_B[] = {
@@ -86,8 +87,8 @@ constexpr Segment ROUTE_B[] = {
     {100, 100, 3500},
 };
 
-constexpr int8_t SEARCH_SPIN = 50;
-constexpr int8_t SEARCH_ADVANCE = 70; // all clear -> forward 70 %
+constexpr int8_t SEARCH_SPIN = 65;
+constexpr int8_t SEARCH_ADVANCE = 85; // all clear -> forward 70 %
 constexpr int8_t ATTACK_SPEED = 100;
 
 // Forward-distance estimate: millimetres per second at 100 % duty on the
@@ -116,28 +117,61 @@ constexpr int8_t EDGE_ARC_SLOW = 20;
 //   2. pivot away from the last side at ESCAPE_ROTATE_PWM, for at least
 //      ESCAPE_ROTATE_MS and until the edge bits clear.
 // A bit on the opposite row aborts the straight step immediately.
-constexpr uint16_t ESCAPE_STRAIGHT_MS = 700;
-constexpr uint16_t ESCAPE_ROTATE_MS = 350;
-constexpr int8_t ESCAPE_ROTATE_PWM = 60;
+constexpr uint16_t ESCAPE_STRAIGHT_MS = 1000;
+constexpr uint16_t ESCAPE_ROTATE_MS = 850;
+constexpr int8_t ESCAPE_ROTATE_PWM = 70;
 
 constexpr uint16_t SEARCH_SPIN_MS = 2500;    // 2025 SPIN_SEARCH_TIME
-constexpr uint16_t SEARCH_ADVANCE_MS = 3500; // 2025 FOWARD_SERACH_TIME
+constexpr uint16_t SEARCH_ADVANCE_MS = 2000; // 2025 FOWARD_SERACH_TIME
 constexpr uint16_t ESCAPE_CLEAR_MS = 40;     // edge must stay clear this long
-constexpr uint16_t HOLD_MS = 3500;           // stay up after a push
+constexpr uint16_t HOLD_MS = 500;           // stay up after a push
 
 // ToF target window, millimetres.
-constexpr uint16_t TOF_TRIGGER_MM = 350; // attack at or below this
-constexpr uint16_t TOF_RELEASE_MM = 400; // keep pushing up to this
+constexpr uint16_t TOF_TRIGGER_MM = 200; // attack at or below this
+constexpr uint16_t TOF_RELEASE_MM = 350; // keep pushing up to this
 constexpr uint16_t TOF_MIN_MM = 35;
-constexpr uint16_t TOF_MAX_MM = 900;
+constexpr uint16_t TOF_MAX_MM = 750;
 constexpr uint16_t TOF_CLOSE_MM = 150;   // lost here means the bottle moved
-constexpr uint8_t TOF_CONFIRM = 2;       // samples before a target is real
+constexpr uint8_t TOF_CONFIRM = 3;       // samples before a target is real
+
+// ---------------------------------------------------------------------------
+// Runtime tuning
+// ---------------------------------------------------------------------------
+// The web page edits this block; NVS keeps it; the constants above are the
+// restore defaults. Read `tuning` instead of the constants anywhere a match
+// tick or a ToF sample uses one, so a save applies without a reflash.
+struct Tuning {
+  uint16_t escapeStraightMs = ESCAPE_STRAIGHT_MS;
+  uint16_t escapeRotateMs = ESCAPE_ROTATE_MS;
+  int8_t escapeRotatePwm = ESCAPE_ROTATE_PWM;
+  uint16_t searchSpinMs = SEARCH_SPIN_MS;
+  uint16_t searchAdvanceMs = SEARCH_ADVANCE_MS;
+  uint16_t escapeClearMs = ESCAPE_CLEAR_MS;
+  uint16_t holdMs = HOLD_MS;
+  uint16_t tofTriggerMm = TOF_TRIGGER_MM;
+  uint16_t tofReleaseMm = TOF_RELEASE_MM;
+  uint16_t tofMinMm = TOF_MIN_MM;
+  uint16_t tofMaxMm = TOF_MAX_MM;
+  uint16_t tofCloseMm = TOF_CLOSE_MM;
+  uint8_t tofConfirm = TOF_CONFIRM;
+  int8_t searchSpin = SEARCH_SPIN;
+  int8_t searchAdvance = SEARCH_ADVANCE;
+  int8_t attackSpeed = ATTACK_SPEED;
+};
+
+struct TuningRecord {
+  uint32_t magic;
+  Tuning tuning;
+};
+
+constexpr Tuning TUNING_DEFAULT{};
+constexpr uint32_t TUNING_MAGIC = 0x42535432; // 'BST2'
 
 // ---------------------------------------------------------------------------
 // Persistence
 // ---------------------------------------------------------------------------
 constexpr uint32_t CAL_MAGIC = 0x42533632;   // 'BS62'
-constexpr uint32_t ROUTE_MAGIC = 0x42535231; // 'BSR1'
+constexpr uint32_t ROUTE_MAGIC = 0x42535232; // 'BSR2': BSR1 stored the old 3-leg A
 constexpr char NVS_NAMESPACE[] = "bottlesumo";
 
 // Calibration is a gate: an uncalibrated robot refuses a match start on

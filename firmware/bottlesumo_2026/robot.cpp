@@ -3,6 +3,7 @@
 
 #include <Wire.h>
 #include "config.h"
+#include "control.h"
 #include "vl53l0x.h"
 
 namespace bs {
@@ -228,6 +229,7 @@ bool tofBegin() {
 }
 
 bool tofService(uint32_t now, uint16_t &mm) {
+  const Tuning tune = controlTuning();
   if (!tofOk) return false;
   if (!tofBusy) {
     if (!tof.startSingle()) {
@@ -258,7 +260,7 @@ bool tofService(uint32_t now, uint16_t &mm) {
     return false;
   }
   tofBusy = false;
-  const bool valid = status == 11 && value >= TOF_MIN_MM && value <= TOF_MAX_MM;
+  const bool valid = status == 11 && value >= tune.tofMinMm && value <= tune.tofMaxMm;
   if (!valid) {
     // No range to offer: keep the control layer's last valid sample (and let
     // it go stale) instead of publishing 0, which reads as "target at 0 mm".
@@ -266,8 +268,8 @@ bool tofService(uint32_t now, uint16_t &mm) {
     tofLast = 0;
     return false;
   }
-  tofHits = uint8_t(min<int>(TOF_CONFIRM, tofHits + 1));
-  if (tofHits < TOF_CONFIRM) {
+  tofHits = uint8_t(min<int>(tune.tofConfirm, tofHits + 1));
+  if (tofHits < tune.tofConfirm) {
     tofLast = 0;
     return false;
   }

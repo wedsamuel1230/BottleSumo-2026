@@ -152,64 +152,65 @@ static void testDebounce() {
 }
 
 // The staged escape: one row of sensors moves straight first (front backs,
-// rear advances), then the robot pivots away. A bit on the opposite row
-// aborts the straight move and falls back to the table.
+// rear advances), then the robot always pivots clockwise. A bit on the
+// opposite row aborts the straight move and falls back to the table.
 static void testEscapeSequence() {
-  // Front row: retreat first, then pivot right with the supplied fallback.
-  EscapeStep s = escapeStep(StraightMove::Backward, 0b0011, 0, 1);
+  const Tuning d = TUNING_DEFAULT;
+
+  // Front row: retreat first, then pivot clockwise.
+  EscapeStep s = escapeStep(d, StraightMove::Backward, 0b0011, 0);
   check(s.stage == EscapeStage::Straight, "front pair starts with a retreat");
   check(s.cmd.left == -EDGE_BACKWARD && s.cmd.right == -EDGE_BACKWARD,
         "retreat backs at EDGE_BACKWARD");
-  s = escapeStep(StraightMove::Backward, 0b0011, ESCAPE_STRAIGHT_MS - 1u, 1);
+  s = escapeStep(d, StraightMove::Backward, 0b0011, ESCAPE_STRAIGHT_MS - 1u);
   check(s.stage == EscapeStage::Straight, "retreat runs the full window");
-  s = escapeStep(StraightMove::Backward, 0b0011, ESCAPE_STRAIGHT_MS, 1);
+  s = escapeStep(d, StraightMove::Backward, 0b0011, ESCAPE_STRAIGHT_MS);
   check(s.stage == EscapeStage::Pivot, "front row pivots after the window");
   check(s.cmd.left == ESCAPE_ROTATE_PWM && s.cmd.right == -ESCAPE_ROTATE_PWM,
-        "symmetric pair keeps the fallback direction");
+        "front row pivots clockwise");
 
   // Rear row: advance first, then pivot.
-  s = escapeStep(StraightMove::Forward, 0b1100, 0, 1);
+  s = escapeStep(d, StraightMove::Forward, 0b1100, 0);
   check(s.stage == EscapeStage::Straight, "rear pair starts forward");
   check(s.cmd.left == EDGE_FORWARD && s.cmd.right == EDGE_FORWARD,
         "rear pair drives at EDGE_FORWARD");
-  s = escapeStep(StraightMove::Forward, 0b1100, ESCAPE_STRAIGHT_MS, 1);
+  s = escapeStep(d, StraightMove::Forward, 0b1100, ESCAPE_STRAIGHT_MS);
   check(s.stage == EscapeStage::Pivot, "rear row pivots after the window");
 
-  // A single sensor pivots away from its side.
-  s = escapeStep(StraightMove::None, 0b0001, 0, 1);
-  check(s.stage == EscapeStage::Pivot && s.cmd.left == ESCAPE_ROTATE_PWM,
-        "FL pivots right");
-  s = escapeStep(StraightMove::None, 0b0010, 0, -1);
-  check(s.stage == EscapeStage::Pivot && s.cmd.left == -ESCAPE_ROTATE_PWM,
-        "FR pivots left");
-  s = escapeStep(StraightMove::None, 0b1000, 0, -1);
-  check(s.stage == EscapeStage::Pivot && s.cmd.left == -ESCAPE_ROTATE_PWM,
-        "RR pivots left");
-  // The latched side wins over a later bit change.
-  s = escapeStep(StraightMove::None, 0b0010, 0, 1);
-  check(s.stage == EscapeStage::Pivot && s.cmd.left == ESCAPE_ROTATE_PWM,
-        "latched side is not recomputed from the current bit");
+  // Every single sensor pivots the same way, whichever side it is on.
+  const uint8_t singles[] = {0b0001, 0b0010, 0b0100, 0b1000};
+  for (const uint8_t bits : singles) {
+    s = escapeStep(d, StraightMove::None, bits, 0);
+    check(s.stage == EscapeStage::Pivot && s.cmd.left == ESCAPE_ROTATE_PWM &&
+              s.cmd.right == -ESCAPE_ROTATE_PWM,
+          "single sensor pivots clockwise");
+  }
 
   // The opposite row aborts the straight move.
-  s = escapeStep(StraightMove::Backward, 0b0110, 0, 1); // RL + FR
+  s = escapeStep(d, StraightMove::Backward, 0b0110, 0); // RL + FR
   check(s.stage == EscapeStage::Table, "a rear bit aborts the retreat");
   check(s.cmd.left == EDGE_SLIGHT_FAST && s.cmd.right == EDGE_SLIGHT_SLOW,
         "abort uses the table reaction");
-  s = escapeStep(StraightMove::Forward, 0b0101, 0, 1); // FL + RL
+  s = escapeStep(d, StraightMove::Forward, 0b0101, 0); // FL + RL
   check(s.stage == EscapeStage::Table, "a front bit aborts the advance");
   check(s.cmd.left == -EDGE_ARC_FAST && s.cmd.right == -EDGE_ARC_SLOW,
         "side pair backs and arcs away");
 
   // Its own row clearing does not cut the straight move short.
-  s = escapeStep(StraightMove::Backward, 0b0000, 100, 1);
+  s = escapeStep(d, StraightMove::Backward, 0b0000, 100);
   check(s.stage == EscapeStage::Straight, "retreat continues after its bit clears");
-  s = escapeStep(StraightMove::None, 0b0000, 100, 1);
+  s = escapeStep(d, StraightMove::None, 0b0000, 100);
   check(s.stage == EscapeStage::None && s.cmd.left == 0, "all clear is None");
 
-  // Pivot side selection.
-  check(pivotDirection(0b0011, -1) == -1, "pair keeps the fallback direction");
-  check(pivotDirection(0b0001, -1) == 1, "FL forces a right pivot");
-  check(pivotDirection(0b1010, 1) == -1, "right pair forces a left pivot");
+  // Runtime tuning replaces both the window and the pivot duty.
+  Tuning tuned = d;
+  tuned.escapeStraightMs = 10;
+  tuned.escapeRotatePwm = 40;
+  s = escapeStep(tuned, StraightMove::Backward, 0b0011, 9);
+  check(s.stage == EscapeStage::Straight, "tuned retreat runs its own window");
+  s = escapeStep(tuned, StraightMove::Backward, 0b0011, 10);
+  check(s.stage == EscapeStage::Pivot && s.cmd.left == 40 && s.cmd.right == -40,
+        "tuned pivot uses its own duty");
 }
 
 int main() {

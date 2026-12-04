@@ -8,6 +8,11 @@ FW        = ../firmware/bottlesumo_2026
 INCLUDES  = -I$(FW) -Isrc -Istubs
 BUILD     = build
 
+# Stale objects after a firmware header change corrupted Snapshot copies once:
+# rebuild every object when any firmware, harness or stub header changes.
+HDRS = $(wildcard $(FW)/*.h) $(wildcard src/*.h) $(wildcard stubs/*.h) \
+       $(wildcard stubs/freertos/*.h)
+
 OBJS = $(BUILD)/main.o $(BUILD)/host_shim.o $(BUILD)/firmware_robot.o $(BUILD)/world.o $(BUILD)/control.o
 
 all: $(BUILD)/bottlesumo-sim
@@ -15,20 +20,20 @@ all: $(BUILD)/bottlesumo-sim
 $(BUILD):
 	mkdir -p $(BUILD)
 
-$(BUILD)/main.o: src/main.cpp src/sim.h | $(BUILD)
+$(BUILD)/main.o: src/main.cpp $(HDRS) | $(BUILD)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $< -o $@
 
-$(BUILD)/host_shim.o: src/host_shim.cpp src/sim.h | $(BUILD)
+$(BUILD)/host_shim.o: src/host_shim.cpp $(HDRS) | $(BUILD)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $< -o $@
 
-$(BUILD)/firmware_robot.o: src/firmware_robot.cpp src/sim.h | $(BUILD)
+$(BUILD)/firmware_robot.o: src/firmware_robot.cpp $(HDRS) | $(BUILD)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $< -o $@
 
 # Firmware is not ours to make warning-free; keep its warnings visible but fatal.
-$(BUILD)/world.o: src/world.cpp src/world.h | $(BUILD)
+$(BUILD)/world.o: src/world.cpp $(HDRS) | $(BUILD)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $< -o $@
 
-$(BUILD)/control.o: $(FW)/control.cpp | $(BUILD)
+$(BUILD)/control.o: $(FW)/control.cpp $(HDRS) | $(BUILD)
 	$(CXX) $(CXXFLAGS) -Wno-error $(INCLUDES) -c $< -o $@
 
 $(BUILD)/bottlesumo-sim: $(OBJS)

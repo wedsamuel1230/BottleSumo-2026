@@ -66,6 +66,7 @@ struct Machine {
 
   Calibration cal;
   RouteConfig routes[2] = {};
+  Tuning tuning = {};
   bool floorDone = false;
   bool voidDone = false;
   EdgeFilter filter;
@@ -90,10 +91,10 @@ struct Machine {
   uint32_t clearSince = 0;
 
   // Escape sequencing. The straight move is latched when Escape starts so a
-  // one-sample flicker cannot cut it short.
+  // one-sample flicker cannot cut it short; the pivot direction is fixed
+  // (clockwise) in rules.h.
   StraightMove escapeStraight = StraightMove::None;
   uint32_t escapeSince = 0;
-  int8_t escapeTurn = 0; // +1 = pivot right, -1 = pivot left, 0 = unset
 
   uint32_t holdSince = 0;
   uint32_t lastDriveAt = 0;
@@ -129,7 +130,9 @@ bool matchState() {
 bool freshToF(uint32_t now) { return m.tofAt && now - m.tofAt <= TOF_STALE_MS; }
 
 // A published range is only a target when it sits inside the sensor window.
-bool inTofWindow(uint16_t mm) { return mm >= TOF_MIN_MM && mm <= TOF_MAX_MM; }
+bool inTofWindow(const Tuning &tune, uint16_t mm) {
+  return mm >= tune.tofMinMm && mm <= tune.tofMaxMm;
+}
 
 // ---------------------------------------------------------------------------
 // Storage
@@ -203,6 +206,22 @@ void saveRoutes() {
   prefs.end();
 }
 
+void loadTuning() {
+  TuningRecord rec{};
+  if (!prefs.begin(NVS_NAMESPACE, true)) return;
+  const size_t bytes = prefs.getBytes("tune", &rec, sizeof(rec));
+  prefs.end();
+  if (bytes != sizeof(rec) || rec.magic != TUNING_MAGIC) return;
+  m.tuning = rec.tuning;
+}
+
+void saveTuning() {
+  if (!prefs.begin(NVS_NAMESPACE, false)) return;
+  const TuningRecord rec{TUNING_MAGIC, m.tuning};
+  prefs.putBytes("tune", &rec, sizeof(rec));
+  prefs.end();
+}
+
 bool calibrated() {
   if (m.cal.manualMask == 0x0F) return m.cal.valid();
   return m.floorDone && m.voidDone && m.cal.valid();
@@ -254,9 +273,6 @@ void enterAttack() {
 
 void enterEscape() {
   m.clearing = false;
-  // Lock the pivot side from the mask that starts the escape. Recomputing it
-  // every tick lets a changing mask flip the robot mid-turn.
-  m.escapeTurn = pivotDirection(m.edges, m.spinDirection);
   m.escapeStraight = straightMoveFor(m.edges);
   m.escapeSince = millis();
   change(State::Escape, "edge");
@@ -287,9 +303,9 @@ void tickEscape(uint32_t now) {
 
   // 1. latched straight move (front backs, rear drives)
   // 2. pivot away while a single row still sees the edge
-  // 3. after the bits clear, keep pivoting for ESCAPE_ROTATE_MS
-  const EscapeStep step =
-      escapeStep(m.escapeStraight, m.edges, now - m.escapeSince, m.escapeTurn);
+  // 3. after the bits clear, keep pivoting for tuning.escapeRotateMs
+  const EscapeStep step = escapeStep(m.tuning, m.escapeStraight, m.edges,
+                                     now - m.escapeSince);
   if (step.stage == EscapeStage::Straight) {
     motorCommand(step.cmd.left, step.cmd.right, now);
     return;
@@ -305,57 +321,58 @@ void tickEscape(uint32_t now) {
     m.clearSince = now;
   }
   const uint32_t clearMs = now - m.clearSince;
-  if (clearMs >= ESCAPE_ROTATE_MS && clearMs >= ESCAPE_CLEAR_MS) {
+  if (clearMs >= m.tuning.escapeRotateMs && clearMs >= m.tuning.escapeClearMs) {
     enterSearch("edge clear");
     return;
   }
-  if (clearMs < ESCAPE_ROTATE_MS && m.escapeTurn != 0) {
-    motorCommand(int8_t(m.escapeTurn * ESCAPE_ROTATE_PWM),
-                 int8_t(-m.escapeTurn * ESCAPE_ROTATE_PWM), now);
+  if (clearMs < m.tuning.escapeRotateMs) {
+    motorCommand(int8_t(ESCAPE_ROTATE_SIDE * m.tuning.escapeRotatePwm),
+                 int8_t(-ESCAPE_ROTATE_SIDE * m.tuning.escapeRotatePwm), now);
   } else {
     robotStop();
   }
 }
 
 void tickSearch(uint32_t now) {
-  if (freshToF(now) && inTofWindow(m.tofMm) && m.tofMm <= TOF_TRIGGER_MM) {
+  if (freshToF(now) && inTofWindow(m.tuning, m.tofMm) &&
+      m.tofMm <= m.tuning.tofTriggerMm) {
     enterAttack();
     return;
   }
   const uint32_t elapsed = now - m.phaseSince;
   if (m.advancing) {
-    if (elapsed >= SEARCH_ADVANCE_MS) {
+    if (elapsed >= m.tuning.searchAdvanceMs) {
       m.advancing = false;
       m.phaseSince = now;
     }
-    motorCommand(SEARCH_ADVANCE, SEARCH_ADVANCE, now);
+    motorCommand(m.tuning.searchAdvance, m.tuning.searchAdvance, now);
     return;
   }
-  if (elapsed >= SEARCH_SPIN_MS) {
+  if (elapsed >= m.tuning.searchSpinMs) {
     m.advancing = true;
     m.phaseSince = now;
     m.spinDirection = int8_t(-m.spinDirection);
     robotStop();
     return;
   }
-  motorCommand(int8_t(m.spinDirection * SEARCH_SPIN),
-               int8_t(-m.spinDirection * SEARCH_SPIN), now);
+  motorCommand(int8_t(m.spinDirection * m.tuning.searchSpin),
+               int8_t(-m.spinDirection * m.tuning.searchSpin), now);
 }
 
 void tickAttack(uint32_t now) {
-  const bool fresh = freshToF(now) && inTofWindow(m.tofMm);
-  if (fresh && m.tofMm > TOF_RELEASE_MM) {
+  const bool fresh = freshToF(now) && inTofWindow(m.tuning, m.tofMm);
+  if (fresh && m.tofMm > m.tuning.tofReleaseMm) {
     enterSearch("target far");
     return;
   }
   if (!fresh) {
-    if (m.lastTargetMm && m.lastTargetMm <= TOF_CLOSE_MM) enterHold();
+    if (m.lastTargetMm && m.lastTargetMm <= m.tuning.tofCloseMm) enterHold();
     else enterSearch("target lost");
     return;
   }
   m.lastTargetAt = now;
   m.lastTargetMm = m.tofMm;
-  motorCommand(ATTACK_SPEED, ATTACK_SPEED, now);
+  motorCommand(m.tuning.attackSpeed, m.tuning.attackSpeed, now);
 }
 
 const Segment *routeTable(uint8_t &count) {
@@ -560,6 +577,15 @@ void handleCommands() {
                    command.routeDiv ? 'B' : 'A');
         }
         break;
+      case CommandKind::TuningSet:
+        if (!m.capturing) {
+          portENTER_CRITICAL(&m.mux);
+          m.tuning = command.tuning;
+          portEXIT_CRITICAL(&m.mux);
+          saveTuning();
+          snprintf(m.event, sizeof(m.event), "tuning saved");
+        }
+        break;
     }
   }
 }
@@ -591,6 +617,7 @@ void publish(uint32_t now) {
   snap.manualHigh = m.cal.manualHigh;
   snap.routes[0] = m.routes[0];
   snap.routes[1] = m.routes[1];
+  snap.tuning = m.tuning;
   for (uint8_t i = 0; i < 4; ++i) {
     snap.ir[i] = m.ir[i];
     snap.threshold[i] = ((m.floorDone && m.voidDone) || m.cal.manual(i))
@@ -641,6 +668,7 @@ const char *divisionName(Division division) {
 void controlBegin() {
   loadCalibration();
   loadRoutes();
+  loadTuning();
   commands = xQueueCreate(8, sizeof(Command));
   m.state = State::Idle;
   m.stateSince = millis();
@@ -665,6 +693,14 @@ Snapshot controlSnapshot() {
   Snapshot copy;
   portENTER_CRITICAL(&m.mux);
   copy = m.snap;
+  portEXIT_CRITICAL(&m.mux);
+  return copy;
+}
+
+Tuning controlTuning() {
+  Tuning copy;
+  portENTER_CRITICAL(&m.mux);
+  copy = m.tuning;
   portEXIT_CRITICAL(&m.mux);
   return copy;
 }
@@ -744,7 +780,7 @@ void controlTask(void *arg) {
           break; // handled by handleEdgeGuard
         case State::Hold:
           robotStop();
-          if (now - m.holdSince >= HOLD_MS) enterSearch("hold done");
+          if (now - m.holdSince >= m.tuning.holdMs) enterSearch("hold done");
           break;
         case State::RoundEnd:
           robotStop();

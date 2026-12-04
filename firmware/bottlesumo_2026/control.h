@@ -37,6 +37,7 @@ struct Snapshot {
   uint8_t manualMask = 0;
   uint8_t manualHigh = 0;
   RouteConfig routes[2] = {};
+  Tuning tuning = {};    // runtime-editable match and ToF parameters
   uint32_t forwardMs = 0; // 100 %-equivalent forward time this round
   uint32_t forwardCm = 0; // estimate, FORWARD_MM_PER_S
   uint16_t tofMm = 0;
@@ -63,6 +64,7 @@ enum class CommandKind : uint8_t {
   ClearManual,
   RouteSet,
   RouteReset,
+  TuningSet,
 };
 
 struct Command {
@@ -74,12 +76,14 @@ struct Command {
   int8_t right = 0;
   uint8_t routeDiv = 0; // 0 = A, 1 = B
   RouteConfig route = {};
+  Tuning tuning = {};
 };
 
 void controlBegin();
 void controlPost(const Command &command);
 void controlTofSample(uint16_t mm, uint32_t at);
 Snapshot controlSnapshot();
+Tuning controlTuning(); // copy of the live parameters for the ToF task
 void controlSetInhibited(bool inhibited);
 void controlTask(void *arg);
 

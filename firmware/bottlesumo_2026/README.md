@@ -37,31 +37,37 @@ during a full round before trusting the headroom.
 | --- | --- | --- |
 | `Init` | boot only | `controlBegin()` moves to `Idle` |
 | `Idle` | motors off; waits for a button or the web | start command |
-| `Debug` | web remote drive, 500 ms dead-man | `/api/debug?on=0`, button, stop |
+| `Debug` | web remote drive, 1.5 s dead-man | `/api/debug?on=0`, button, stop |
 | `StartDelay` | motors off, 1 000 ms hands-off | timer |
 | `Route` | runtime per-division segment table; every leg runs its own left/right exactly as configured | table end, edge |
-| `Search` | advance 3 500 ms ↔ spin 2 500 ms | ToF ≤ 350 mm, edge |
-| `Attack` | forward while ToF ≤ 400 mm | target lost/far, edge |
-| `Escape` | a single row of sensors moves straight first: front row (FL, FR, FL+FR) backs at `EDGE_BACKWARD`, rear row (RL, RR, RL+RR) drives at `EDGE_FORWARD`, both for `ESCAPE_STRAIGHT_MS`; a bit on the opposite row aborts that move; then pivots away at `ESCAPE_ROTATE_PWM`; side pairs (FL+RL, FR+RR) back and arc away at `EDGE_ARC_FAST/EDGE_ARC_SLOW`; diagonals use the table; 3+ sensors stop | clear for `max(ESCAPE_CLEAR_MS, ESCAPE_ROTATE_MS)`, or the 2-minute round limit |
-| `Hold` | motors off, 3 500 ms after a close push | timer |
+| `Search` | advance `SEARCH_ADVANCE_MS` ↔ spin `SEARCH_SPIN_MS` | ToF ≤ `TOF_TRIGGER_MM`, edge |
+| `Attack` | forward while ToF ≤ `TOF_RELEASE_MM` | target lost/far, edge |
+| `Escape` | a single row of sensors moves straight first: front row (FL, FR, FL+FR) backs at `EDGE_BACKWARD`, rear row (RL, RR, RL+RR) drives at `EDGE_FORWARD`, both for `ESCAPE_STRAIGHT_MS`; a bit on the opposite row aborts that move; then always pivots clockwise at `ESCAPE_ROTATE_PWM`; side pairs (FL+RL, FR+RR) back and arc away at `EDGE_ARC_FAST/EDGE_ARC_SLOW`; diagonals use the table; 3+ sensors stop | clear for `max(ESCAPE_CLEAR_MS, ESCAPE_ROTATE_MS)`, or the 2-minute round limit |
+| `Hold` | motors off, `HOLD_MS` after a close push | timer |
 | `RoundEnd` | stop; 3+ IR channels off the table, 2-minute limit, or stop command | 3 s, then `Idle` |
 
 Priority inside one tick: OTA inhibit > 3+ stop > escape > round timeout >
 the current state. Inside Escape, the straight move latched at entry runs for
 `ESCAPE_STRAIGHT_MS` even after its own bits clear; a bit on the opposite row
-ends it at once. The robot then pivots away from the last side at
-`ESCAPE_ROTATE_PWM`, keeps pivoting while a single row still sees the edge,
-and after the bits clear keeps the pivot for `max(ESCAPE_CLEAR_MS,
-ESCAPE_ROTATE_MS)` before returning to `Search`. The 2-minute limit still ends
-the round.
+ends it at once. The robot then pivots clockwise — always the same direction,
+whichever side sees the edge — at `ESCAPE_ROTATE_PWM`, keeps pivoting while a
+single row still sees the edge, and after the bits clear keeps the pivot for
+`max(ESCAPE_CLEAR_MS, ESCAPE_ROTATE_MS)` before returning to `Search`. The
+2-minute limit still ends the round.
 
-`Route` is a per-division segment table with up to 8 segments. Edit it on the
-bench page: one `left,right,ms` line per segment. **Save** writes NVS and the
-next start uses it; **Default A/B** restores the array from `config.h`. The
-route persists in NVS (`bottlesumo/route`, magic `BSR1`), so `ROUTE_A` /
-`ROUTE_B` are defaults, not the live table. Edits are accepted only in `Idle`,
-`Debug` or `RoundEnd`. Every leg uses its own left/right, including the first;
-the default A table is `95,100,3000`, `100,70,3000`, `100,100,300`.
+`Route` is a per-division segment table with up to 8 segments. The bench page
+shows Route A only. Tap a leg to expand it; all four legs are tunable there
+(left/right percent and a large time stepper at 0.1 s per click), and only one
+leg is open at a time. **Save** writes NVS and the next start uses it;
+**還原預設** restores the array from `config.h`. An unsaved tune shows
+**未儲存** and blocks Start, so the page never claims a route the robot is not
+running. The route
+persists in NVS (`bottlesumo/route`, magic `BSR2`; BSR1 held the old 3-leg A and
+is ignored), so `ROUTE_A` / `ROUTE_B` are defaults, not the live table. Edits are
+accepted only in `Idle`, `Debug` or `RoundEnd`. Every leg uses its own
+left/right, including the first; the default A table is `98,100,200`,
+`100,100,3000`, `70,100,3000`, `100,100,300`. The page hides Division B, but
+`/api/start?a=2` and the B table still exist.
 
 The page's **前進** row accumulates the 100 %-equivalent time the robot is
 commanded forward (both wheels > 0) and estimates centimetres with
@@ -168,9 +174,11 @@ Note the bit order: `bit3..0 = RR RL FR FL`, and the operator's labels are
 ## 7. Bench page and API
 
 Connect to the `BottleSumo` AP (password `bottlesumo`) or the home LAN. The page
-shows state, division, event, four IR bars with threshold, the edge mask,
-forward time/distance, ToF distance, Wi-Fi link, per-task timing and the
-Route A/B editor.
+shows state, round countdown, event, four IR bars with threshold, the edge
+mask, forward time/distance, the ToF band, Wi-Fi link, calibration state, the
+Route A editor (legs 1–2) and an advanced section for the runtime parameters,
+threshold, timing and OTA.
+The Debug drawer appears only while the robot is in `Debug`.
 
 | Endpoint | Method | Effect |
 | --- | --- | --- |
@@ -178,18 +186,41 @@ Route A/B editor.
 | `/api/start?a=1\|2` | POST | start Senior A / B |
 | `/api/stop` | POST | stop the round |
 | `/api/debug?on=1\|0` | POST | enter/leave remote Debug |
-| `/api/debug/drive?l=&r=` | POST | −100..100, 500 ms lease |
+| `/api/debug/drive?l=&r=` | POST | −100..100, 1.5 s lease |
 | `/api/calibrate?mode=floor\|void` | POST | 3 s capture |
 | `/api/threshold?ch=&value=&high=` | POST | manual override; `high` is required: 0 = below is edge, 1 = above is edge |
 | `/api/threshold/clear?ch=` | POST | back to automatic |
 | `/api/route` | GET | current A/B route tables as JSON |
 | `/api/route?div=&count=&l0=&r0=&ms0=…` | POST | replace one table; duty −100..100, time 10..10 000 ms |
 | `/api/route/reset?div=A\|B` | POST | restore the compile-time defaults |
+| `/api/tuning` | GET | current runtime parameters as JSON |
+| `/api/tuning?escapeStraightMs=…&tofTriggerMm=…` | POST | replace all 16 parameters (see below) |
 | `/api/update` | POST | browser OTA (.bin) |
 
-Debug ignores the edge rules on purpose. Every Debug direction button commands
-100 %. Put the robot on a stand before you press a drive button; the motors
-stop 500 ms after the last command.
+### Runtime parameters
+
+The advanced panel edits the values that used to be compile-time only:
+`ESCAPE_STRAIGHT_MS`, `ESCAPE_ROTATE_MS`, `ESCAPE_ROTATE_PWM`,
+`ESCAPE_CLEAR_MS`, `SEARCH_SPIN_MS`, `SEARCH_ADVANCE_MS`, `HOLD_MS`,
+`SEARCH_SPIN`, `SEARCH_ADVANCE`, `ATTACK_SPEED`, `TOF_TRIGGER_MM`,
+`TOF_RELEASE_MM`, `TOF_MIN_MM`, `TOF_MAX_MM`, `TOF_CLOSE_MM` and
+`TOF_CONFIRM`. The endpoint names each field in camelCase (`escapeStraightMs`,
+`tofTriggerMm`, …) and requires all of them, so a partial save cannot leave a
+stale value behind.
+
+A save is range-checked (duty 0–100 %, times bounded per field) and must keep
+the ToF window ordered: `tofMinMm ≤ tofTriggerMm ≤ tofReleaseMm ≤ tofMaxMm`.
+Anything else returns `400` with the failing field. A valid set is applied on
+the next control tick — including mid-round — and stored in NVS under `tune`
+with magic `BST2`; `config.h` remains the restore default for a fresh NVS.
+Escape always pivots clockwise (`ESCAPE_ROTATE_SIDE` in `rules.h`); only the
+duty and duration are tunable.
+
+Debug ignores the edge rules on purpose. The hold buttons command 100 %; the
+page sends a drive heartbeat every 120 ms and stops on pointer-up, tab hide or
+window blur. **行第 1 段** / **試行此段** drives leg 1's left/right for its tuned
+time, with the same heartbeat, then stops. Put the robot on a stand before you
+press any drive button; the motors stop 1.5 s after the last command.
 
 ## 8. Bench checklist (not yet run)
 
@@ -200,13 +231,13 @@ prove direction, angle or escape direction.
 | --- | --- | --- | --- |
 | 1 | Robot on the real table | `POST /api/calibrate?mode=floor` | progress reaches 100, `calibrated` still 0 |
 | 2 | Robot supported, four windows over the drop | `POST /api/calibrate?mode=void` | `calibrated` becomes 1, four thresholds between the clusters |
-| 3 | Wheels off the ground | Debug, hold 前 / 後 | both wheels turn the commanded way at full speed, stop on release |
+| 3 | Wheels off the ground | Debug, hold 前 / 後, then 行第 1 段 | both wheels turn the commanded way; hold stops on release, the timed run stops on its own |
 | 4 | Wheels off the ground | hold 左轉 / 右轉 | robot yaws left / right, not translate |
-| 5 | Wheels off the ground | leave a drive command unsent | motors stop within 500 ms |
-| 6 | Table, clear route | Start A | first leg `95,100` for 3 s, then the configured legs, then `search`; `前進` accumulates |
+| 5 | Wheels off the ground | leave a drive command unsent | motors stop within 1.5 s |
+| 6 | Table, clear route | Start A | legs `98,100` 0.2 s → `100,100` 3 s → `70,100` 3 s → `100,100` 0.3 s, then `search`; `前進` accumulates |
 | 7 | Table, bottle at 30–40 cm | Start A, let it search | `attack` at ≤350 mm, push forward |
-| 8 | Bottle removed during attack | Start A | `hold` for 3.5 s, then `search` |
-| 9 | One sensor over the edge | Debug off, start | `escape` reacts within 20–25 ms; a front-only bit (FL, FR or both) backs ~700 ms then pivots away; a rear-only bit (RL, RR or both) drives forward ~700 ms then pivots; FL+RL or FR+RR backs and arcs away; 40 ms clear, then `search` forward |
+| 8 | Bottle removed during attack | Start A | `hold` for 1.0 s, then `search` |
+| 9 | One sensor over the edge | Debug off, start | `escape` reacts within 20–25 ms; a front-only bit (FL, FR or both) backs for `ESCAPE_STRAIGHT_MS` then pivots clockwise; a rear-only bit (RL, RR or both) drives forward for `ESCAPE_STRAIGHT_MS` then pivots clockwise; FL+RL or FR+RR backs and arcs away; clear for `max(ESCAPE_CLEAR_MS, ESCAPE_ROTATE_MS)`, then `search` forward |
 | 10 | Three sensors over the edge | start | state `round-end`, motors stop, no escape |
 | 11 | Full 120 s round | start | no deadlock; record `ctrlUs`, `netUs`, `ctrlMiss`, `netMiss` and `前進` |
 | 12 | Any round end | wait 3 s | state returns to `idle` without a command |

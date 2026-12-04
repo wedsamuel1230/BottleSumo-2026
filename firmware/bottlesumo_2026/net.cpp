@@ -16,6 +16,7 @@
 #include "config.h"
 #include "control.h"
 #include "timing.h"
+#include "web_page.h"
 #include "wifi_defaults.h"
 
 namespace bs {
@@ -25,132 +26,6 @@ WebServer server(80);
 bool mdnsStarted = false;
 uint32_t lastWifiTry = 0;
 bool uploadAccepted = false;
-
-const char PAGE[] PROGMEM = R"PAGE(<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>BottleSumo 2026</title>
-<style>
-:root{--bg:#0f1115;--card:#171a21;--ink:#e8ebf0;--muted:#8b93a3;--line:#262b36;--ok:#46d18a;--warn:#f0b429;--err:#f0564a}
-*{box-sizing:border-box}body{margin:0;font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:var(--bg);color:var(--ink)}
-header{display:flex;gap:12px;align-items:center;padding:14px 18px;border-bottom:1px solid var(--line);flex-wrap:wrap}
-h1{font-size:15px;margin:0;font-weight:600}#state{font-weight:700;color:var(--ok);text-transform:uppercase;letter-spacing:.06em}
-.tag{color:var(--muted);font-size:12px}.grow{margin-left:auto}
-main{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:14px;padding:14px}
-section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
-h2{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:0 0 10px}
-.bar{height:8px;background:#242936;border-radius:4px;overflow:hidden;margin:4px 0 2px}
-.bar i{display:block;height:100%;background:var(--ok);width:0}
-.bar.hot i{background:var(--err)}.row{display:flex;justify-content:space-between;gap:8px;font-variant-numeric:tabular-nums}
-.ch{margin-bottom:10px}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
-button{font:inherit;border:1px solid var(--line);background:#1d222c;color:var(--ink);padding:7px 10px;border-radius:7px;cursor:pointer}
-button.on{background:#233a2e;border-color:#2f5c45;color:var(--ok)}button.stop{background:#3a2323;border-color:#5c2f2f;color:var(--err)}
-button:active{transform:translateY(1px)}.grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
-input,select,textarea{font:inherit;background:#0d1016;color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:5px;width:100%}
-textarea{min-height:88px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;resize:vertical}
-.hint{color:var(--muted);font-size:12px;margin:6px 0 0}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:3px 0;font-size:13px}
-th{color:var(--muted);font-weight:500}.edge{display:inline-block;padding:2px 7px;border-radius:999px;border:1px solid var(--line);color:var(--muted);margin:0 4px 4px 0;font-size:12px}
-.edge.hit{background:#3a2323;border-color:#5c2f2f;color:var(--err)}
-</style></head><body>
-<header><h1>BottleSumo 2026</h1><span id="state">--</span><span class="tag" id="div"></span>
-<span class="tag" id="event"></span><span class="tag grow" id="net"></span><span class="tag" id="tofstate"></span></header>
-<main>
-<section><h2>Sensor</h2><div id="ir"></div><div class="row"><span>ToF</span><b id="tof">--</b></div>
-<div class="row"><span>Edge bits</span><span id="edges"></span></div>
-<div class="row"><span>前進</span><b id="fwd">--</b></div>
-<p class="hint">IR 數值 0–4095。紅色代表已確認出界。bit3..0 = RR RL FR FL；A0=RL、A1=FL、A2=FR、A3=RR。前進 cm 為 100% 等效估算。</p></section>
-<section><h2>控制</h2><div class="grid2">
-<button onclick="cmd('/api/start?a=1')">Start A</button><button onclick="cmd('/api/start?a=2')">Start B</button>
-<button class="stop" onclick="cmd('/api/stop')">Stop</button><button id="dbg" onclick="toggleDebug()">Debug</button></div>
-<p class="hint" id="calprog">校準：--</p>
-<div class="grid2"><button onclick="cmd('/api/calibrate?mode=floor')">Cal floor</button>
-<button onclick="cmd('/api/calibrate?mode=void')">Cal void</button></div>
-<p class="hint">3 秒。校準期間摩打停。</p></section>
-<section><h2>Debug 遙控</h2><div class="grid3">
-<button data-l="100" data-r="100">前</button><button data-l="0" data-r="0">停</button><button data-l="-100" data-r="-100">後</button>
-<button data-l="-100" data-r="100">左轉</button><button data-l="100" data-r="-100">右轉</button></div>
-<p class="hint">前後左右全部 100%。按實先會行；放手或 500 ms 無指令自動停。先將車放上支架。</p></section>
-<section><h2>Threshold</h2><div id="thr"></div><p class="hint">電壓低於閾值 = bit 1（出界）。先看 Auto 的極性，再決定手動值；閾值要落在地板與落差兩個讀數之間。</p></section>
-<section><h2>Route A / B</h2><div class="grid2">
-<div><b>A</b><textarea id="ra" rows="4" spellcheck="false"></textarea>
-<div class="grid2"><button onclick="saveRoute('A')">Save A</button><button onclick="resetRoute('A')">Default A</button></div></div>
-<div><b>B</b><textarea id="rb" rows="4" spellcheck="false"></textarea>
-<div class="grid2"><button onclick="saveRoute('B')">Save B</button><button onclick="resetRoute('B')">Default B</button></div></div>
-</div><p class="hint">每行 left,right,ms。duty -100..100，時間 10..10000 ms。第一段固定 100/100 全速前進，只改時間；之後的段用 left/right。只可在 Idle / Debug / RoundEnd 儲存。</p></section>
-<section><h2>OTA</h2><form id="ota"><input type="file" name="firmware" accept=".bin">
-<button type="submit">上載 firmware.bin</button></form><p class="hint" id="otamsg">只可在 Idle 狀態更新。首次要用 USB。</p></section>
-<section><h2>Timing</h2><table><tr><th>task</th><th>max</th><th>miss</th></tr>
-<tr><td>control</td><td id="cus" class="mono">--</td><td id="cmiss" class="mono">--</td></tr>
-<tr><td>tof</td><td id="tus" class="mono">--</td><td id="tmiss" class="mono">--</td></tr>
-<tr><td>net</td><td id="nus" class="mono">--</td><td id="nmiss" class="mono">--</td></tr></table></section>
-</main>
-<script>
-const CH=['FL','FR','RL','RR'];let debug=false,drive=null;
-async function cmd(u){await fetch(u,{method:'POST'})}
-function el(t,c){const e=document.createElement(t);if(c)e.className=c;return e}
-document.getElementById('ir').innerHTML=CH.map((n,i)=>`<div class="ch"><div class="row"><span>${n}</span><b id="irv${i}" class="mono">--</b></div><div class="bar" id="irb${i}"><i></i></div></div>`).join('');
-document.getElementById('thr').innerHTML=CH.map((n,i)=>`<div class="ch"><div class="row"><span>${n}</span><span id="thv${i}" class="mono">--</span></div>
-<div class="grid3"><input id="thi${i}" type="number" min="0" max="4095" placeholder="value">
-<select id="thp${i}"><option value="0">低於閾值 (bit=1)</option><option value="1">高於閾值 (bit=1)</option></select>
-<button onclick="setThr(${i})">Set</button></div>
-<button onclick="cmd('/api/threshold/clear?ch=${i}')">Auto</button></div>`).join('');
-function setThr(i){const v=document.getElementById('thi'+i).value;const h=document.getElementById('thp'+i).value;
-cmd(`/api/threshold?ch=${i}&value=${v}&high=${h}`)}
-document.querySelectorAll('[data-l]').forEach(b=>{
- const send=()=>{if(!debug)return;fetch(`/api/debug/drive?l=${b.dataset.l}&r=${b.dataset.r}`,{method:'POST'})};
- b.addEventListener('pointerdown',e=>{e.preventDefault();b.setPointerCapture(e.pointerId);send();drive=setInterval(send,120)});
- const stop=()=>{if(drive){clearInterval(drive);drive=null}if(debug)cmd('/api/debug/drive?l=0&r=0')};
- b.addEventListener('pointerup',stop);b.addEventListener('pointercancel',stop);b.addEventListener('pointerleave',stop);
-});
-document.getElementById('ota').addEventListener('submit',async e=>{e.preventDefault();
- const f=e.target.firmware.files[0];if(!f)return;const fd=new FormData();fd.append('firmware',f);
- document.getElementById('otamsg').textContent='上載中…';
- const r=await fetch('/api/update',{method:'POST',body:fd});
- document.getElementById('otamsg').textContent=r.ok?'完成，重啟中':'失敗：'+(await r.text())});
-function toggleDebug(){cmd(debug?'/api/debug?on=0':'/api/debug?on=1')}
-async function poll(){try{const s=await(await fetch('/api/status')).json();
- document.getElementById('state').textContent=s.state;
- document.getElementById('div').textContent=s.division&&s.division!='-'?('Division '+s.division):'';
- document.getElementById('event').textContent=s.event||'';
- document.getElementById('tof').textContent=s.tofFresh?(s.tof+' mm'):'--';
- document.getElementById('tofstate').textContent=s.tofOk?'ToF ok':'ToF fail';
- document.getElementById('fwd').textContent=(s.fwdMs/1000).toFixed(1)+' s · '+s.fwdCm+' cm';
- document.getElementById('net').textContent=(s.ip||'AP')+(s.rssi?(' · '+s.rssi+' dBm'):'');
- const bits=s.edges;document.getElementById('edges').innerHTML=CH.map((n,i)=>
-  `<span class="edge ${bits>>i&1?'hit':''}">${n}</span>`).join('');
- CH.forEach((n,i)=>{const v=s.ir[i];document.getElementById('irv'+i).textContent=v;
-  const b=document.getElementById('irb'+i);b.firstChild.style.width=(v/4095*100)+'%';
-  b.classList.toggle('hot',!!(bits>>i&1));
-  const man=(s.man>>i)&1,hi=(s.manHigh>>i)&1;
-  const auto=s.thrAuto[i]?(' | auto '+s.thrAuto[i]):'';
-  document.getElementById('thv'+i).textContent=(s.thr[i]?s.thr[i]:'--')+(man?(hi?' high':' low'):' auto')+auto;});
- document.getElementById('calprog').textContent=s.calProg>=0?('校準中 '+s.calProg+'%'):(s.calibrated?'已校準':'未校準（只警告）');
- debug=s.state=='debug';document.getElementById('dbg').classList.toggle('on',debug);
- document.getElementById('cus').textContent=s.ctrlUs+' µs';document.getElementById('cmiss').textContent=s.ctrlMiss;
- document.getElementById('tus').textContent=s.tofUs+' µs';document.getElementById('tmiss').textContent=s.tofMiss;
- document.getElementById('nus').textContent=s.netUs+' µs';document.getElementById('nmiss').textContent=s.netMiss;
-}catch(e){document.getElementById('state').textContent='offline'}}
-function routeText(list){return (list||[]).map(s=>s.l+','+s.r+','+s.ms).join('\n')}
-async function loadRoute(){try{const r=await(await fetch('/api/route')).json();
- document.getElementById('ra').value=routeText(r.A);
- document.getElementById('rb').value=routeText(r.B);}catch(e){}}
-async function saveRoute(d){const ta=document.getElementById('r'+d.toLowerCase());
- const rows=ta.value.split('\n').map(s=>s.trim()).filter(Boolean);
- if(!rows.length){alert('至少一段');return}
- const q=new URLSearchParams({div:d,count:rows.length});
- for(let i=0;i<rows.length;i++){const p=rows[i].split(',').map(Number);
-  if(p.length!==3||p.some(x=>!Number.isInteger(x))){alert('格式：left,right,ms（整數）');return}
-  q.set('l'+i,p[0]);q.set('r'+i,p[1]);q.set('ms'+i,p[2]);}
- const res=await fetch('/api/route?'+q,{method:'POST'});
- if(!res.ok){alert('儲存失敗：'+await res.text());return}
- await new Promise(r=>setTimeout(r,150));
- await loadRoute();}
-async function resetRoute(d){if(!confirm('重設 Route '+d+'？'))return;
- const res=await fetch('/api/route/reset?div='+d,{method:'POST'});
- if(!res.ok){alert('重設失敗：'+await res.text());return}
- await new Promise(r=>setTimeout(r,150));
- await loadRoute();}
-loadRoute();
-setInterval(poll,400);poll();
-</script></body></html>)PAGE";
 
 void sendJson(const String &body) {
   server.sendHeader("Cache-Control", "no-store");
@@ -344,6 +219,111 @@ void handleRouteReset() {
 }
 
 // ---------------------------------------------------------------------------
+// Runtime tuning
+// ---------------------------------------------------------------------------
+void handleTuningGet() {
+  const Tuning t = controlTuning();
+  String j = "{";
+  j += "\"escapeStraightMs\":" + String(t.escapeStraightMs);
+  j += ",\"escapeRotateMs\":" + String(t.escapeRotateMs);
+  j += ",\"escapeRotatePwm\":" + String(int(t.escapeRotatePwm));
+  j += ",\"searchSpinMs\":" + String(t.searchSpinMs);
+  j += ",\"searchAdvanceMs\":" + String(t.searchAdvanceMs);
+  j += ",\"escapeClearMs\":" + String(t.escapeClearMs);
+  j += ",\"holdMs\":" + String(t.holdMs);
+  j += ",\"tofTriggerMm\":" + String(t.tofTriggerMm);
+  j += ",\"tofReleaseMm\":" + String(t.tofReleaseMm);
+  j += ",\"tofMinMm\":" + String(t.tofMinMm);
+  j += ",\"tofMaxMm\":" + String(t.tofMaxMm);
+  j += ",\"tofCloseMm\":" + String(t.tofCloseMm);
+  j += ",\"tofConfirm\":" + String(int(t.tofConfirm));
+  j += ",\"searchSpin\":" + String(int(t.searchSpin));
+  j += ",\"searchAdvance\":" + String(int(t.searchAdvance));
+  j += ",\"attackSpeed\":" + String(int(t.attackSpeed));
+  j += "}";
+  sendJson(j);
+}
+
+bool tuningArg(const char *name, long min, long max, long &out) {
+  const String raw = server.arg(name);
+  if (!raw.length()) return false;
+  char *end = nullptr;
+  const long value = strtol(raw.c_str(), &end, 10);
+  if (!end || *end != '\0' || value < min || value > max) return false;
+  out = value;
+  return true;
+}
+
+void tuningError(const char *field) {
+  String j = "{\"ok\":0,\"error\":\"";
+  j += field;
+  j += "\"}";
+  server.send(400, "application/json", j);
+}
+
+// Every field is required so a partial save cannot silently keep a stale
+// value: the page always sends the full set from /api/tuning.
+void handleTuningSet() {
+  long escapeStraightMs, escapeRotateMs, escapeRotatePwm, searchSpinMs,
+      searchAdvanceMs, escapeClearMs, holdMs, tofTriggerMm, tofReleaseMm,
+      tofMinMm, tofMaxMm, tofCloseMm, tofConfirm, searchSpin, searchAdvance,
+      attackSpeed;
+  if (!tuningArg("escapeStraightMs", 0, 5000, escapeStraightMs))
+    return tuningError("escapeStraightMs");
+  if (!tuningArg("escapeRotateMs", 0, 5000, escapeRotateMs))
+    return tuningError("escapeRotateMs");
+  if (!tuningArg("escapeRotatePwm", 0, 100, escapeRotatePwm))
+    return tuningError("escapeRotatePwm");
+  if (!tuningArg("searchSpinMs", 50, 20000, searchSpinMs))
+    return tuningError("searchSpinMs");
+  if (!tuningArg("searchAdvanceMs", 50, 20000, searchAdvanceMs))
+    return tuningError("searchAdvanceMs");
+  if (!tuningArg("escapeClearMs", 0, 5000, escapeClearMs))
+    return tuningError("escapeClearMs");
+  if (!tuningArg("holdMs", 0, 10000, holdMs)) return tuningError("holdMs");
+  if (!tuningArg("tofTriggerMm", 10, 900, tofTriggerMm))
+    return tuningError("tofTriggerMm");
+  if (!tuningArg("tofReleaseMm", 10, 900, tofReleaseMm))
+    return tuningError("tofReleaseMm");
+  if (!tuningArg("tofMinMm", 5, 899, tofMinMm)) return tuningError("tofMinMm");
+  if (!tuningArg("tofMaxMm", 6, 900, tofMaxMm)) return tuningError("tofMaxMm");
+  if (!tuningArg("tofCloseMm", 5, 900, tofCloseMm))
+    return tuningError("tofCloseMm");
+  if (!tuningArg("tofConfirm", 1, 10, tofConfirm)) return tuningError("tofConfirm");
+  if (!tuningArg("searchSpin", 0, 100, searchSpin)) return tuningError("searchSpin");
+  if (!tuningArg("searchAdvance", 0, 100, searchAdvance))
+    return tuningError("searchAdvance");
+  if (!tuningArg("attackSpeed", 0, 100, attackSpeed))
+    return tuningError("attackSpeed");
+  // Ordered window: a target must be able to enter at the trigger, stay
+  // pushed up to the release, and never read outside min..max.
+  if (tofMinMm >= tofMaxMm || tofTriggerMm < tofMinMm ||
+      tofTriggerMm > tofReleaseMm || tofReleaseMm > tofMaxMm)
+    return tuningError("tofWindow");
+
+  Command c{};
+  c.kind = CommandKind::TuningSet;
+  c.tuning.escapeStraightMs = uint16_t(escapeStraightMs);
+  c.tuning.escapeRotateMs = uint16_t(escapeRotateMs);
+  c.tuning.escapeRotatePwm = int8_t(escapeRotatePwm);
+  c.tuning.searchSpinMs = uint16_t(searchSpinMs);
+  c.tuning.searchAdvanceMs = uint16_t(searchAdvanceMs);
+  c.tuning.escapeClearMs = uint16_t(escapeClearMs);
+  c.tuning.holdMs = uint16_t(holdMs);
+  c.tuning.tofTriggerMm = uint16_t(tofTriggerMm);
+  c.tuning.tofReleaseMm = uint16_t(tofReleaseMm);
+  c.tuning.tofMinMm = uint16_t(tofMinMm);
+  c.tuning.tofMaxMm = uint16_t(tofMaxMm);
+  c.tuning.tofCloseMm = uint16_t(tofCloseMm);
+  c.tuning.tofConfirm = uint8_t(tofConfirm);
+  c.tuning.searchSpin = int8_t(searchSpin);
+  c.tuning.searchAdvance = int8_t(searchAdvance);
+  c.tuning.attackSpeed = int8_t(attackSpeed);
+  post(c);
+  sendJson("{\"ok\":1}");
+}
+
+// ---------------------------------------------------------------------------
 // OTA
 // ---------------------------------------------------------------------------
 void uploadHandler() {
@@ -433,6 +413,8 @@ void netBegin() {
   server.on("/api/route", HTTP_GET, handleRouteGet);
   server.on("/api/route", HTTP_POST, handleRouteSet);
   server.on("/api/route/reset", HTTP_POST, handleRouteReset);
+  server.on("/api/tuning", HTTP_GET, handleTuningGet);
+  server.on("/api/tuning", HTTP_POST, handleTuningSet);
   server.on("/api/update", HTTP_POST, uploadDone, uploadHandler);
   server.begin();
   Serial.println("web ready");

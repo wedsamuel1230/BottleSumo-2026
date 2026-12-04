@@ -10,11 +10,11 @@
 // Escape has two layers:
 //   1. A single row of sensors (front only, or rear only) first moves
 //      straight: the front row backs off, the rear row drives forward. That
-//      move is latched when Escape starts, runs for ESCAPE_STRAIGHT_MS, and
-//      ends early only when the opposite row sees the edge.
+//      move is latched when Escape starts, runs for Tuning::escapeStraightMs,
+//      and ends early only when the opposite row sees the edge.
 //   2. Everything else — side pairs, diagonals, 3+ stop — is the stateless
-//      table. After the straight move the robot pivots away from the last
-//      side at ESCAPE_ROTATE_PWM.
+//      table. After the straight move the robot pivots clockwise, always the
+//      same way, at Tuning::escapeRotatePwm.
 #pragma once
 #include <stdint.h>
 #include "config.h"
@@ -91,15 +91,10 @@ inline StraightMove straightMoveFor(uint8_t bits) {
   return StraightMove::None;
 }
 
-// Which way to pivot away from the edge. A left-side bit means turn right
-// (+1); a right-side bit means turn left (-1). A symmetric pair keeps the
-// fallback: the last direction, or the current search spin.
-inline int8_t pivotDirection(uint8_t bits, int8_t fallback) {
-  const bool left = (bits & 0x05u) != 0;  // FL or RL
-  const bool right = (bits & 0x0Au) != 0; // FR or RR
-  if (left != right) return left ? int8_t(1) : int8_t(-1);
-  return fallback;
-}
+// Escape pivots the same way every time: left wheel forward, right wheel
+// backward — clockwise seen from above. A fixed direction keeps the move
+// predictable and lets the short edge fit a single tuned arc.
+inline constexpr int8_t ESCAPE_ROTATE_SIDE = 1; // +1 = clockwise
 
 enum class EscapeStage : uint8_t { None, Straight, Pivot, Table };
 struct EscapeStep {
@@ -107,17 +102,17 @@ struct EscapeStep {
   Reaction cmd;
 };
 
-// One Escape tick, pure. `straight` is the move latched at Escape entry,
-// `turn` is the pivot side latched at the same moment, and `elapsedMs` counts
-// from that entry. Later bit changes must not flip the manoeuvre.
+// One Escape tick, pure. `tune` carries the runtime-editable timings, `straight`
+// is the move latched at Escape entry and `elapsedMs` counts from that entry.
+// Later bit changes must not flip the manoeuvre.
 //   Straight — the latched front/rear move is still due
-//   Pivot    — a single row still sees the edge: turn away from it
+//   Pivot    — a single row still sees the edge: turn clockwise
 //   Table    — side pairs, diagonals and mixed rows: stateless reaction
 //   None     — nothing visible and no straight move left; the caller finishes
 //              the pivot-away timer and then returns to Search
-inline EscapeStep escapeStep(StraightMove straight, uint8_t bits,
-                             uint32_t elapsedMs, int8_t turn) {
-  if (straight != StraightMove::None && elapsedMs < ESCAPE_STRAIGHT_MS) {
+inline EscapeStep escapeStep(const Tuning &tune, StraightMove straight,
+                             uint8_t bits, uint32_t elapsedMs) {
+  if (straight != StraightMove::None && elapsedMs < tune.escapeStraightMs) {
     // Never reverse the rear (or front) row over the far edge: a bit on the
     // opposite row ends the straight move immediately.
     const uint8_t oppositeRow = straight == StraightMove::Backward ? 0x0Cu : 0x03u;
@@ -129,9 +124,9 @@ inline EscapeStep escapeStep(StraightMove straight, uint8_t bits,
     }
   }
   if (edgeOneRow(bits)) {
-    const int8_t side = turn != 0 ? turn : pivotDirection(bits, 0);
     return {EscapeStage::Pivot,
-            {int8_t(side * ESCAPE_ROTATE_PWM), int8_t(-side * ESCAPE_ROTATE_PWM)}};
+            {int8_t(ESCAPE_ROTATE_SIDE * tune.escapeRotatePwm),
+             int8_t(-ESCAPE_ROTATE_SIDE * tune.escapeRotatePwm)}};
   }
   if (bits == 0) return {EscapeStage::None, {0, 0}};
   return {EscapeStage::Table, reactionFor(bits)};
